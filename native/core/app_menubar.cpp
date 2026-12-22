@@ -277,6 +277,10 @@ void ConfigureMenuBar(MenuBar& bar)
             for (const auto& secondary : g_app.secondaryMenuBars)
                 secondary->SetSysMon(usage);
         };
+        bar.onQuotaChanged = [](const QuotaReading& quota) {
+            for (const auto& secondary : g_app.secondaryMenuBars)
+                secondary->SetQuota(quota);
+        };
     }
     bar.onSpotlight = [&bar] {
         g_app.activeMenuBar = &bar;
@@ -354,6 +358,7 @@ void SyncMenuBars(const Settings& settings, bool refresh)
     // Update the primary owner before creating new secondaries so a display handoff never overlaps AppBars.
     const bool primaryChanged = !targets.empty() && g_app.menuBar->SetDisplayOverride(targets.front());
     g_app.menuBar->SetWeatherLocation(weatherLoc);
+    g_app.menuBar->SetQuotaConfig(settings.quotaUrl, settings.quotaToken, settings.quotaUser);
     if (refresh || primaryChanged)
         g_app.menuBar->RefreshDisplays();
     auto items = settings.menuBarItems;
@@ -378,6 +383,8 @@ void SyncMenuBars(const Settings& settings, bool refresh)
             bar->SetRadio(g_app.menuBar->BtPresent(), g_app.menuBar->BtOn());
             bar->SetNetSpeed(g_app.menuBar->CurrentNetSpeed());
             bar->SetSysMon(g_app.menuBar->CurrentSysMon());
+            bar->SetQuotaConfig(settings.quotaUrl, settings.quotaToken, settings.quotaUser);
+            bar->SetQuota(g_app.menuBar->CurrentQuota());
             if (g_app.menuMusicFeed)
                 bar->SetMusic(g_app.menuMusicFeed, g_app.menuMusicShown, g_app.menuMusicTip);
             g_app.secondaryMenuBars.push_back(std::move(bar));
@@ -385,6 +392,7 @@ void SyncMenuBars(const Settings& settings, bool refresh)
     }
     for (const auto& bar : g_app.secondaryMenuBars) {
         bar->SetWeatherLocation(weatherLoc);
+        bar->SetQuotaConfig(settings.quotaUrl, settings.quotaToken, settings.quotaUser);
         if (refresh)
             bar->RefreshDisplays();
         bar->Apply(on, style, items, settings.menuBarApps, settings.menuBarMonochrome);

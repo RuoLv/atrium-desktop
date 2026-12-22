@@ -167,6 +167,7 @@ add_library(atrium_core_lib STATIC
     shell/bluetooth_audio.cpp
     shell/bluetooth_batteries.cpp
     shell/network_monitor.cpp
+    shell/quota_monitor.cpp
     shell/system_monitor.cpp
     shell/logon_task.cpp
     ui/window_peek.cpp

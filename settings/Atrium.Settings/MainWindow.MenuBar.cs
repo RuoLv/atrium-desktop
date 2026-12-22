@@ -176,6 +176,23 @@ public sealed partial class MainWindow
         {
             tile.Toggled += OnMenuBarItemToggled;
         }
+        SideMenuBar.QuotaUrlBox.PlaceholderText = "http://host:3000/api/user/self";
+        SideMenuBar.QuotaTokenBox.PlaceholderText = "Bearer token";
+        SideMenuBar.QuotaUserBox.PlaceholderText = "new-api-user (e.g. 77)";
+        SideMenuBar.QuotaUrlBox.TextChanged += OnQuotaFieldChanged;
+        SideMenuBar.QuotaTokenBox.TextChanged += OnQuotaFieldChanged;
+        SideMenuBar.QuotaUserBox.TextChanged += OnQuotaFieldChanged;
+    }
+
+    private void OnQuotaFieldChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_loading) return;
+        Set(x =>
+        {
+            x.QuotaUrl = SideMenuBar.QuotaUrlBox.Text.Trim();
+            x.QuotaToken = SideMenuBar.QuotaTokenBox.Text.Trim();
+            x.QuotaUser = SideMenuBar.QuotaUserBox.Text.Trim();
+        });
     }
 
     private void LoadMenuBarPage()
@@ -206,6 +223,9 @@ public sealed partial class MainWindow
         {
             if (tile.Tag is string id) tile.IsOn = CurrentSettings.MenuBarItems.Contains(id);
         }
+        SideMenuBar.QuotaUrlBox.Text = CurrentSettings.QuotaUrl;
+        SideMenuBar.QuotaTokenBox.Text = CurrentSettings.QuotaToken;
+        SideMenuBar.QuotaUserBox.Text = CurrentSettings.QuotaUser;
         RefreshMenuBarPreview();
     }
 
@@ -428,6 +448,10 @@ public sealed partial class MainWindow
                     pair.Children.Add(MenuBarText(value, ink));
                     row.Children.Add(pair);
                 }
+                return row;
+            case "quota": // the label in the secondary ink, the value in the main ink
+                row.Children.Add(MenuBarText(Loc.T("Credits"), MenuBarInk(light, Design.InkSubtext)));
+                row.Children.Add(MenuBarText("14353.9", ink));
                 return row;
             case "ime": // 中 fills the square keyline; every letter shares its em, the entry as wide as the widest (가)
                 double em = Design.IconSmSquare / 0.92;

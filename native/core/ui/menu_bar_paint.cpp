@@ -54,6 +54,14 @@ std::wstring FormatNetRate(double bps)
     return b;
 }
 
+// The remaining quota: one decimal, in the room of "9999999.9".
+std::wstring FormatQuota(double credits)
+{
+    wchar_t b[32] = {};
+    swprintf_s(b, L"%.1f", std::max(0.0, credits));
+    return b;
+}
+
 // The network speed's arrows (Canvas::Arrow) beside the Body text.
 constexpr float kArrowW = Canvas::ArrowWidth(design::kTypeBody);
 
@@ -261,7 +269,7 @@ int MenuBar::ItemAt(POINT px) const
     for (size_t i = 0; i < items_.size(); ++i)
         if (x >= items_[i].left && x < items_[i].right) {
             const auto& k = items_[i].key;
-            return (k == L"#battery" || k == L"#sysmon") ? -1 : int(i); // display-only status entries
+            return (k == L"#battery" || k == L"#sysmon" || k == L"#quota") ? -1 : int(i); // display-only status entries
         }
     return -1;
 }
@@ -340,6 +348,11 @@ void MenuBar::PlaceEntry(float& r, std::wstring key, float content, float text)
 // The monitors' numbers change every second: each value holds the width of its widest form.
 void MenuBar::LayoutMonitors(float& r)
 {
+    if (Shows(L"quota")) {
+        const float value = std::ceil(TextWidth(L"9999999.9", false));
+        const float label = std::ceil(TextWidth(Tr(L"Credits"), false));
+        PlaceEntry(r, L"#quota", label + kPairGap + value, value);
+    }
     if (Shows(L"netspeed")) {
         float value = 0;
         for (const wchar_t* widest : {L"1023 KB/s", L"99.9 MB/s", L"999 MB/s", L"1023 B/s"})
@@ -724,6 +737,20 @@ void MenuBar::PaintSysMon(Canvas& c, const Item& it, D2D1_COLOR_F ink)
     metric(L"RAM", sysMon_.ram);
 }
 
+// The remaining quota: its label in the secondary ink, the value right-aligned in "9999999.9"; "--" when unknown.
+void MenuBar::PaintQuota(Canvas& c, const Item& it, D2D1_COLOR_F ink)
+{
+    float x = it.left + kPad;
+    const std::wstring label = Tr(L"Credits");
+    const float labelW = std::ceil(TextWidth(label, false));
+    EntryText(c, label, x, labelW, c.theme.subtext);
+    x += labelW + kPairGap;
+    if (quota_.ok)
+        EntryText(c, FormatQuota(quota_.credits), x, it.text, ink, 2);
+    else
+        EntryText(c, L"--", x, it.text, c.theme.faint, 2);
+}
+
 void MenuBar::PaintEntry(Canvas& c, const Item& it, D2D1_COLOR_F ink)
 {
     const float cx = (it.left + it.right) / 2, left = it.left + kPad, right = it.right - kPad;
@@ -766,6 +793,8 @@ void MenuBar::PaintEntry(Canvas& c, const Item& it, D2D1_COLOR_F ink)
         PaintNetSpeed(c, it, ink);
     } else if (it.key == L"#sysmon") {
         PaintSysMon(c, it, ink);
+    } else if (it.key == L"#quota") {
+        PaintQuota(c, it, ink);
     } else if (it.key == L"#nowplaying") {
         PaintMusicMark(c, musicBars_, cx, ink);
     } else if (it.key == L"#spotlight") { // a magnifier, as macOS's
@@ -948,6 +977,15 @@ void MenuBar::SetSysMon(const MenuBarSysMon& usage)
             Layout();
         surface_.Invalidate();
     }
+}
+
+void MenuBar::SetQuota(const QuotaReading& quota)
+{
+    if (quota_ == quota)
+        return;
+    quota_ = quota;
+    if (on_ && Shows(L"quota"))
+        surface_.Invalidate();
 }
 
 // A right-hand entry: its panel opens below it.

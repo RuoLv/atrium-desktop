@@ -17,6 +17,7 @@
 #include "render/music_bars.h"
 #include "shell/displays.h"
 #include "shell/network_monitor.h"
+#include "shell/quota_monitor.h"
 #include "shell/weather.h"
 #include "status.h"
 #include "design_tokens.h"
@@ -130,11 +131,15 @@ public:
     void SetRadio(bool btPresent, bool btOn);
     void SetNetSpeed(const MenuBarNetSpeed& speed);
     void SetSysMon(const MenuBarSysMon& usage);
+    void SetQuota(const QuotaReading& quota);
+    // The endpoint the quota entry polls (settings: quotaUrl, quotaToken, quotaUser); UI thread.
+    void SetQuotaConfig(const std::wstring& url, const std::wstring& token, const std::wstring& user);
     bool BtPresent() const { return btPresent_; }
     bool BtOn() const { return btOn_; }
     const MenuBarNetSpeed& CurrentNetSpeed() const { return netSpeed_; }
     NetworkSnapshot CurrentNetwork() const { return net_.Snapshot(); }
     const MenuBarSysMon& CurrentSysMon() const { return sysMon_; }
+    const QuotaReading& CurrentQuota() const { return quota_; }
     // Now playing (ExtrasHost): whether a player's session shows the entry, its level, and the track.
     void SetMusic(std::shared_ptr<MusicFeed> feed, bool shown, std::wstring tip);
     void WakeMusic(); // the music started again: its bars move
@@ -153,6 +158,7 @@ public:
     std::function<void(const MenuBarNetSpeed& speed)> onNetSpeedChanged;
     std::function<void()> onNetSampled;
     std::function<void(const MenuBarSysMon& usage)> onSysMonChanged;
+    std::function<void(const QuotaReading& quota)> onQuotaChanged;
     std::function<void(const PinnedApp& app)> onApp; // a kept app: to its window, or started
     // A kept app's program (lower case; empty for a packaged app) and package family (lower case).
     std::function<std::pair<std::wstring, std::wstring>(const PinnedApp& app)> appIdentity;
@@ -190,6 +196,7 @@ private:
     static constexpr UINT kMsgIcons = WM_APP + 2;
     static constexpr UINT kMsgRadio = WM_APP + 3;
     static constexpr UINT kMsgSysMon = WM_APP + 4;
+    static constexpr UINT kMsgQuota = WM_APP + 5;
     // DESIGN.md §11: every entry is its content (a mark's ink, a text's advance) with kPad either side,
     // the entries abut (16 between what shows, hover plates touching), kEdge from the screen's edges. Marks
     // are centred on the datum line in the 16 icon box; all text is Body on one baseline, its cap height
@@ -221,6 +228,7 @@ private:
     static void PaintMusicMark(Canvas& c, const MusicBars& bars, float cx, D2D1_COLOR_F ink);
     static void PaintControlMark(Canvas& c, float cx, D2D1_COLOR_F ink);
     void PaintSysMon(Canvas& c, const Item& it, D2D1_COLOR_F ink);
+    void PaintQuota(Canvas& c, const Item& it, D2D1_COLOR_F ink);
     void Layout();
     void LayoutMonitors(float& r);
     void PlaceEntry(float& r, std::wstring key, float content, float text = 0); // leftwards from r
@@ -245,6 +253,7 @@ private:
     void WeatherChanged(); // a new reading from the weather source
     void StopRadios();
     void StopSysMon();
+    void StopQuota();
     void LoadAppIcons(); // the kept apps' icons, read on the thread pool
     void PruneSlotBitmaps();
     int ItemAt(POINT px) const;
@@ -310,6 +319,10 @@ private:
     std::thread sysmonThread_;
     HANDLE sysmonQuit_ = nullptr;
     MenuBarSysMon sysMon_;
+    std::thread quotaThread_;
+    HANDLE quotaQuit_ = nullptr;
+    QuotaReading quota_;
+    std::wstring quotaUrl_, quotaToken_, quotaUser_;
     std::vector<PinnedApp> apps_;
     std::vector<std::pair<std::wstring, std::wstring>> appIds_; // appIdentity of each
     std::vector<IconImage> appIcons_; // by apps_, once read (empty meanwhile)

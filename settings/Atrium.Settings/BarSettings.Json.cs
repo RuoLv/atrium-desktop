@@ -163,6 +163,9 @@ internal sealed partial class BarSettings
         o["controlRows"] = ToStringArray(ControlRows);
         o["controlButtonSize"] = (double)ControlButtonSize; // as the other numbers: read back as a double in memory too
         o["menuBarItems"] = ToStringArray(MenuBarItems);
+        o["quotaUrl"] = QuotaUrl;
+        o["quotaToken"] = QuotaToken;
+        o["quotaUser"] = QuotaUser;
         if (StartSize.Length > 0)
             o["startSize"] = StartSize;
         if (StartIcon.Length > 0)
@@ -407,6 +410,9 @@ internal sealed partial class BarSettings
         s.MenuBarStyle = menuBarStyle is "dark" or "transparent" or "system" ? menuBarStyle : "light";
         var menuBarItems = ReadStringArray(o, "menuBarItems", f.MenuBarItems);
         s.MenuBarItems = [.. MenuBarItemIds.Where(id => MenuBarFixedItemIds.Contains(id) || menuBarItems.Contains(id))];
+        s.QuotaUrl = Str("quotaUrl", f.QuotaUrl);
+        s.QuotaToken = Str("quotaToken", f.QuotaToken);
+        s.QuotaUser = Str("quotaUser", f.QuotaUser);
         double rawButton = o?["controlButtonSize"] is JsonValue bv && bv.TryGetValue(out double bx) && double.IsFinite(bx) ? bx : f.ControlButtonSize;
         s.ControlButtonSize = (int)Math.Round(Math.Clamp(rawButton, 56, 72), MidpointRounding.AwayFromZero);
         // The rows; before them, a list of modules two to a row (controlModules), read into rows.

@@ -1,6 +1,7 @@
 #include "motion.h"
 #include "settings.h"
 #include "shell/displays.h"
+#include "shell/quota_monitor.h"
 #include "shell/rustdesk_session.h"
 #include "shell/uu_session.h"
 #include "shell/system_chrome.h"
@@ -338,6 +339,29 @@ TEST(DisplaySettingsTest, MenuBarItemsKeepTheirOrderAndTheSystemsEntries)
     EXPECT_EQ(defaults.menuBarItems.size(), std::size(kMenuBarDefaultItems)) << "a new menu bar shows default entries (optional monitors off)";
     EXPECT_EQ(std::ranges::find(defaults.menuBarItems, L"netspeed"), defaults.menuBarItems.end());
     EXPECT_EQ(std::ranges::find(defaults.menuBarItems, L"sysmon"), defaults.menuBarItems.end());
+    EXPECT_EQ(std::ranges::find(defaults.menuBarItems, L"quota"), defaults.menuBarItems.end());
+    ASSERT_TRUE(Settings::FromJson(LR"({"menuBarItems":["quota"]})", Settings{}, parsed));
+    EXPECT_EQ(parsed.menuBarItems, (std::vector<std::wstring>{L"quota", L"weather", L"bluetooth", L"battery", L"network"}))
+        << "quota sits after the other optional monitors, before the always-on system entries";
+}
+
+TEST(DisplaySettingsTest, QuotaResponseAndSettings)
+{
+    double credits = 0;
+    EXPECT_TRUE(ParseQuotaResponse(R"({"data":{"quota":143539178,"used_quota":1},"message":"","success":true})", credits));
+    EXPECT_NEAR(credits, 14353.9178, 1e-6);
+    EXPECT_FALSE(ParseQuotaResponse(R"({"success":false,"data":{"quota":5}})", credits));
+    EXPECT_FALSE(ParseQuotaResponse(R"({"success":true,"data":{"used_quota":5}})", credits));
+    EXPECT_FALSE(ParseQuotaResponse("{broken", credits));
+    Settings quota;
+    quota.quotaUrl = L"http://10.2.1.176:3000/api/user/self";
+    quota.quotaToken = L"tok";
+    quota.quotaUser = L"77";
+    Settings parsed;
+    ASSERT_TRUE(Settings::FromJson(quota.ToJson(), Settings{}, parsed));
+    EXPECT_EQ(parsed.quotaUrl, quota.quotaUrl);
+    EXPECT_EQ(parsed.quotaToken, quota.quotaToken);
+    EXPECT_EQ(parsed.quotaUser, quota.quotaUser);
 }
 
 TEST(DisplaySettingsTest, WeChatReadDbSetting)

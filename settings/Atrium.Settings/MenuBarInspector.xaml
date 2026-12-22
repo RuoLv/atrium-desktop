@@ -46,6 +46,17 @@
                               Note="Show live upload and download rates on the menu bar." />
             <local:ToggleTile Tag="sysmon" Title="CPU, GPU and memory" SwitchName="CPU, GPU and memory" Flat="True"
                               Note="Show live CPU, GPU and memory usage on the menu bar." />
+            <local:ToggleTile Tag="quota" Title="API quota" SwitchName="API quota" Flat="True"
+                              Note="Show the remaining credits of the configured API endpoint on the menu bar." />
+        </StackPanel>
+        <StackPanel x:Name="MenuBarQuotaConfig">
+            <Border Height="1" Background="{ThemeResource SeparatorBrush}" Margin="0,0,0,16" />
+            <TextBlock Text="API quota" Style="{StaticResource SectionStyle}" />
+            <TextBox x:Name="QuotaUrlBox" x:FieldModifier="internal" Style="{StaticResource FieldStyle}" Margin="0,0,0,8" />
+            <TextBox x:Name="QuotaTokenBox" x:FieldModifier="internal" Style="{StaticResource FieldStyle}" Margin="0,0,0,8" />
+            <TextBox x:Name="QuotaUserBox" x:FieldModifier="internal" Style="{StaticResource FieldStyle}" Margin="0,0,0,8" />
+            <TextBlock Text="Show the remaining credits of the configured API endpoint on the menu bar." Style="{StaticResource FootnoteStyle}"
+                       TextWrapping="Wrap" />
         </StackPanel>
     </StackPanel>
 </UserControl>

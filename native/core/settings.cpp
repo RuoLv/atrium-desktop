@@ -506,6 +506,9 @@ void WriteSystemJson(const json::JsonObject& o, const Settings& s)
     flag(L"menuBarMonochrome", s.menuBarMonochrome);
     str(L"menuBarStyle", s.menuBarStyle);
     WriteStringArrayJson(o, L"menuBarItems", s.menuBarItems);
+    str(L"quotaUrl", s.quotaUrl);
+    str(L"quotaToken", s.quotaToken);
+    str(L"quotaUser", s.quotaUser);
     WriteStringArrayJson(o, L"controlRows", s.controlRows);
     o.SetNamedValue(L"controlButtonSize", json::JsonValue::CreateNumberValue(s.controlButtonSize));
     str(L"dockDisplayMode", s.dockDisplayMode);
@@ -786,6 +789,9 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
     flag(L"menuBarMonochrome", s.menuBarMonochrome);
     str(L"menuBarStyle", s.menuBarStyle);
     ReadStringArrayJson(o, L"menuBarItems", s.menuBarItems);
+    str(L"quotaUrl", s.quotaUrl);
+    str(L"quotaToken", s.quotaToken);
+    str(L"quotaUser", s.quotaUser);
     if (o.HasKey(L"controlButtonSize") && o.GetNamedValue(L"controlButtonSize").ValueType() == json::JsonValueType::Number) {
         const double raw = o.GetNamedNumber(L"controlButtonSize");
         if (raw == raw)

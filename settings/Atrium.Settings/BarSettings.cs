@@ -112,8 +112,8 @@ internal sealed partial class BarSettings
     // The menu bar's entries, in this order; kMenuBarItems in native/core/settings.h. The fixed ones are always on it; optional monitors default off.
     public static readonly string[] MenuBarItemIds =
     [
-        "atrium", "settings", "files", "sysmon", "netspeed", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control", "nowplaying",
-        "clock",
+        "atrium", "settings", "files", "sysmon", "netspeed", "quota", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight",
+        "control", "nowplaying", "clock",
     ];
     public static readonly string[] MenuBarDefaultItemIds =
         ["atrium", "settings", "files", "tray", "ime", "weather", "bluetooth", "battery", "network", "spotlight", "control", "nowplaying", "clock"];
@@ -121,6 +121,11 @@ internal sealed partial class BarSettings
     public List<string> MenuBarItems { get; set; } = [.. MenuBarDefaultItemIds];
     public const int MaxMenuBarApps = 16;
     public List<PinnedApp> MenuBarApps { get; set; } = []; // apps kept on the menu bar, left of its entries
+    // The optional quota entry ("quota" in MenuBarItems) polls QuotaUrl every five seconds with a Bearer
+    // token and the new-api-user header; it shows data.quota / 10000 Credits.
+    public string QuotaUrl { get; set; } = "";
+    public string QuotaToken { get; set; } = "";
+    public string QuotaUser { get; set; } = "";
     // The control centre's optional modules; kControlModules in native/core/control_rows.h. The switches, then the actions.
     public static readonly string[] ControlModuleIds =
         ["stage", "energysaver", "darkmode", "hotspot", "dnd", "airplane", "hideicons", "screenshot", "record", "calculator", "settings"];
@@ -314,6 +319,7 @@ internal sealed partial class BarSettings
         DesktopIconsAvoid == o.DesktopIconsAvoid &&
         BarEdge == o.BarEdge && StatusStyle == o.StatusStyle && MenuBar == o.MenuBar && MenuBarStyle == o.MenuBarStyle &&
         MenuBarMonochrome == o.MenuBarMonochrome && MenuBarItems.SequenceEqual(o.MenuBarItems) && MenuBarApps.SequenceEqual(o.MenuBarApps) &&
+        QuotaUrl == o.QuotaUrl && QuotaToken == o.QuotaToken && QuotaUser == o.QuotaUser &&
         ControlRows.SequenceEqual(o.ControlRows) && ControlButtonSize == o.ControlButtonSize && NotifyTimeout == o.NotifyTimeout &&
         NotifyAlways == o.NotifyAlways &&
         NotifyHideBody == o.NotifyHideBody && NotifyShowIcon == o.NotifyShowIcon && NotifyFullscreen == o.NotifyFullscreen &&

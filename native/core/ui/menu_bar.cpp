@@ -95,6 +95,7 @@ MenuBar::~MenuBar()
     tooltip_.reset();
     StopRadios();
     StopSysMon();
+    StopQuota();
     net_.SetActive(false);
     weatherSource_.reset();
     appBar_.Release(surface_.Hwnd(), kRemoveRetryTimer, kRemoveRetryMs, true);
@@ -273,6 +274,36 @@ void MenuBar::UpdateSources()
     } else if (!sysmon) {
         StopSysMon();
     }
+    const bool quota = on_ && Shows(L"quota");
+    if (quota) {
+        if (!quotaThread_.joinable() && !quotaUrl_.empty()) {
+            quota_ = {};
+            if (onQuotaChanged)
+                onQuotaChanged(quota_);
+            quotaQuit_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            quotaThread_ = std::thread([hwnd = surface_.Hwnd(), quit = quotaQuit_, url = quotaUrl_, token = quotaToken_, user = quotaUser_] {
+                for (;;) {
+                    QuotaReading next;
+                    if (double credits = 0; ParseQuotaResponse(FetchQuotaBody(url, token, user, quit), credits)) {
+                        next.ok = true;
+                        next.credits = credits;
+                    }
+                    if (WaitForSingleObject(quit, 0) == WAIT_OBJECT_0)
+                        break;
+                    PostOwned(hwnd, kMsgQuota, 0, std::make_unique<QuotaReading>(next));
+                    if (WaitForSingleObject(quit, kQuotaPollMs) == WAIT_OBJECT_0)
+                        break;
+                }
+            });
+        }
+    } else {
+        StopQuota();
+        if (quota_.ok || quota_.credits != 0) {
+            quota_ = {};
+            if (onQuotaChanged)
+                onQuotaChanged(quota_);
+        }
+    }
 }
 
 // Read off the UI thread (the shell blocks), at the size the bar shows them on its display.
@@ -333,6 +364,31 @@ void MenuBar::StopSysMon()
     sysmonThread_.join();
     CloseHandle(sysmonQuit_);
     sysmonQuit_ = nullptr;
+}
+
+void MenuBar::SetQuotaConfig(const std::wstring& url, const std::wstring& token, const std::wstring& user)
+{
+    if (url == quotaUrl_ && token == quotaToken_ && user == quotaUser_)
+        return;
+    quotaUrl_ = url;
+    quotaToken_ = token;
+    quotaUser_ = user;
+    StopQuota();
+    quota_ = {};
+    if (onQuotaChanged)
+        onQuotaChanged(quota_);
+    if (on_ && ownsSources_)
+        UpdateSources();
+}
+
+void MenuBar::StopQuota()
+{
+    if (!quotaThread_.joinable())
+        return;
+    SetEvent(quotaQuit_);
+    quotaThread_.join();
+    CloseHandle(quotaQuit_);
+    quotaQuit_ = nullptr;
 }
 
 void MenuBar::RefreshDisplays()
@@ -804,6 +860,17 @@ bool MenuBar::HandleStateMessage(UINT m, WPARAM w, LPARAM l)
         }
         return true;
     }
+    if (m == kMsgQuota) {
+        const auto next = TakePosted<QuotaReading>(l);
+        if (next && *next != quota_) {
+            quota_ = *next;
+            if (onQuotaChanged)
+                onQuotaChanged(quota_);
+            if (on_)
+                surface_.Invalidate();
+        }
+        return true;
+    }
     return m == kMsgRadio;
 }
 
@@ -833,7 +900,7 @@ bool MenuBar::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
         }
         return false;
     }
-    if (m == kMsgWeather || m == kMsgIcons || m == kMsgRadio || m == kMsgSysMon)
+    if (m == kMsgWeather || m == kMsgIcons || m == kMsgRadio || m == kMsgSysMon || m == kMsgQuota)
         return HandleStateMessage(m, w, l);
     switch (m) {
     case WM_TIMER: return TimerMessage(w);
