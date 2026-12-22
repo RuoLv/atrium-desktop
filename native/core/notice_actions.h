@@ -7,11 +7,13 @@
 
 #include <windows.h>
 
+#include <memory>
 #include <string>
 #include <string_view>
 
 namespace atrium {
 
+class IconPack;
 class Notifications;
 class TaskModel;
 class TrayModel;
@@ -36,6 +38,9 @@ struct NoticeActionEnv {
     TaskModel* tasks = nullptr;
     WeChatSource* wechat = nullptr;
     void (*openSettings)(const wchar_t* page) = nullptr;
+    // The active icon pack: notification app logos use its pictures before the Windows icons
+    // (docs/ICON-PACKS.md). Tray icons and Atrium's own notifications keep their own.
+    std::shared_ptr<IconPack> iconPack;
 };
 bool RunNoticeAction(const NoticeActionEnv& env, const Notice& n);
 IconImage ResolveNoticeIcon(const NoticeActionEnv& env, const Notice& n);

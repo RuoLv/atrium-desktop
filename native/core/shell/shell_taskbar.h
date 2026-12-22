@@ -111,10 +111,38 @@ inline bool IsCleared(HWND w)
     return GetWindowRgnBox(w, &box) == NULLREGION;
 }
 
+// Explorer replaces the empty region while sliding its taskbar (#473). Keep it
+// transparent between WinEvents. Mark the window so the guard can undo our
+// style after a crash, without touching taskbars already layered by other tools.
+inline constexpr wchar_t kTaskbarLayer[] = L"Atrium.TaskbarLayer";
+
+inline void RestoreTaskbarLayer(HWND w)
+{
+    if (!GetPropW(w, kTaskbarLayer))
+        return;
+    const LONG_PTR style = GetWindowLongPtrW(w, GWL_EXSTYLE);
+    if (!(style & WS_EX_LAYERED) || SetWindowLongPtrW(w, GWL_EXSTYLE, style & ~WS_EX_LAYERED))
+        RemovePropW(w, kTaskbarLayer);
+}
+
+inline void MakeTaskbarTransparent(HWND w)
+{
+    const LONG_PTR style = GetWindowLongPtrW(w, GWL_EXSTYLE);
+    if ((style & WS_EX_LAYERED) || !SetPropW(w, kTaskbarLayer, w))
+        return;
+    SetWindowLongPtrW(w, GWL_EXSTYLE, style | WS_EX_LAYERED);
+    if (!SetLayeredWindowAttributes(w, 0, 0, LWA_ALPHA))
+        RestoreTaskbarLayer(w);
+}
+
 inline void ShowTaskbar(HWND w)
 {
-    if (IsCleared(w) && WindowResponsive(w, 150))
-        SetWindowRgn(w, nullptr, TRUE);
+    const bool cleared = IsCleared(w);
+    if ((cleared || GetPropW(w, kTaskbarLayer)) && WindowResponsive(w, 150)) {
+        if (cleared)
+            SetWindowRgn(w, nullptr, TRUE);
+        RestoreTaskbarLayer(w);
+    }
     ShowWindowAsync(w, SW_SHOWNA);
 }
 
@@ -131,6 +159,7 @@ inline void ClearTaskbar(HWND w)
 {
     if (IsCleared(w) || !WindowResponsive(w, 150)) // SetWindowRgn waits for the window's thread
         return;
+    MakeTaskbarTransparent(w);
     if (HRGN none = CreateRectRgn(0, 0, 0, 0); none && !SetWindowRgn(w, none, TRUE))
         DeleteObject(none); // owned by the window only on success
     if (!IsWindowVisible(w))

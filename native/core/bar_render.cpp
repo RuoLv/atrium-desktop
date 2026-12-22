@@ -125,10 +125,11 @@ void LogRenderMinuteStats(RenderMinuteStats& stats, unsigned keepFrameCopies)
     PROCESS_MEMORY_COUNTERS_EX mem{sizeof(mem)};
     GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem), sizeof(mem));
     Log(L"render: last minute %u frames, %u presents, %u echoes skipped; work p50 %.2f ms, p95 %.2f ms, max %.2f ms; "
-        L"presenting p95 %.2f ms; popups and widgets p95 %.2f ms, max %.2f ms; private %zu MB; glass %u, snap %u, keepFrame %u, flushes %u",
+        L"presenting p95 %.2f ms; popups and widgets p95 %.2f ms, max %.2f ms; private commit %zu MiB, working set %zu MiB; "
+        L"glass %u, snap %u, keepFrame %u, flushes %u",
         stats.frames, stats.presents, stats.skipped, w50, w95, stats.workMs.empty() ? 0.0 : stats.workMs.back(), p95, pan95,
-        stats.panelsMs.empty() ? 0.0 : stats.panelsMs.back(), size_t(mem.PrivateUsage >> 20), stats.glassDraws, stats.snapCopies, keepFrameCopies,
-        stats.flushes);
+        stats.panelsMs.empty() ? 0.0 : stats.panelsMs.back(), size_t(mem.PrivateUsage >> 20), size_t(mem.WorkingSetSize >> 20), stats.glassDraws,
+        stats.snapCopies, keepFrameCopies, stats.flushes);
     stats.frames = stats.presents = stats.skipped = stats.glassDraws = stats.snapCopies = stats.flushes = 0;
     stats.workMs.clear();
     stats.presentMs.clear();
@@ -267,26 +268,24 @@ struct BarRender {
         outCapture = DuplicationCapture::Create(gpu, snap.hmonitor, why, elsewhere);
         if (outCapture) {
             duplicationRetryAtMs = 0;
-            duplicationRetryLogged = false;
             bar.capturePolicy_.OnDuplicationRecovered();
             return DuplicationOpenOutcome::Opened;
         }
-        if (DuplicationCapture::Temporary(why)) {
+        // Right after wake DXGI can briefly enumerate no output for this monitor (#492).
+        // Give it one normal retry before opening WGC, which shows a border on Windows 10.
+        const bool missingOutput = why == DXGI_ERROR_NOT_FOUND && !elsewhere && duplicationRetryAtMs == 0;
+        if (missingOutput || DuplicationCapture::Temporary(why)) {
             if (DeviceLost(gpu, L"select capture")) {
                 duplicationRetryAtMs = 0;
-                duplicationRetryLogged = false;
                 stop = Bar::SessionEnd::Retry;
                 return DuplicationOpenOutcome::Stop;
             }
-            if (!duplicationRetryLogged) {
-                Log(L"render: desktop duplication unavailable for now (0x%08X), trying again every second", static_cast<unsigned>(why));
-                duplicationRetryLogged = true;
-            }
+            if (duplicationRetryAtMs == 0)
+                Log(L"render: desktop duplication unavailable for now (0x%08X), retrying in one second", static_cast<unsigned>(why));
             duplicationRetryAtMs = GetTickCount64() + 1000;
             return DuplicationOpenOutcome::Deferred;
         }
         duplicationRetryAtMs = 0;
-        duplicationRetryLogged = false;
         if (IsDeviceRemovedHr(why) || DeviceLost(gpu, L"duplication init")) {
             stop = Bar::SessionEnd::Retry;
             return DuplicationOpenOutcome::Stop;
@@ -304,7 +303,6 @@ struct BarRender {
         deferred = false;
         if (!NeedPrimaryScreen()) {
             duplicationRetryAtMs = 0;
-            duplicationRetryLogged = false;
             deferred = true;
             blackOut = false;
             return nullptr;
@@ -316,7 +314,6 @@ struct BarRender {
         std::unique_ptr<BackdropSource> capture;
         if (initial == CapturePolicy::InitialSource::Wallpaper) {
             duplicationRetryAtMs = 0;
-            duplicationRetryLogged = false;
             capture = std::make_unique<WallpaperCapture>(gpu, snap.hmonitor, bar.frame_, remote ? remoteBackdropMode : std::wstring(L"wallpaper"));
             Log(remote ? L"render: remote-control mode, the glass shows %s" : L"render: the glass shows the wallpaper for now", remoteBackdropMode.c_str());
             return capture;
@@ -492,7 +489,15 @@ struct BarRender {
     bool DeferFrameIfUnready(GlassRenderer& renderer, const BarAnimation& anim, double nowMs, bool& keepSession)
     {
         if (!renderer.Ready()) {
-            if (IsPresentReadyStalled(false, nowMs, readyStalledSinceMs, 1000.0)) {
+            const bool stalled = IsPresentReadyStalled(false, nowMs, readyStalledSinceMs);
+            // DXGI can keep accepting frames after a desktop transition loses the latency
+            // signal. Probe once after 100 ms, then use nonblocking Present at the usual
+            // compositor ticks until the signal returns. A busy queue has its own watchdog.
+            if (renderer.HasBackdrop() && (presentingWithoutSignal || nowMs - readyStalledSinceMs >= 100.0)) {
+                presentingWithoutSignal = true;
+                return false;
+            }
+            if (stalled) {
                 Log(L"render: swap chain latency waitable stalled; rebuilding");
                 keepSession = false;
                 return true;
@@ -503,6 +508,7 @@ struct BarRender {
             keepSession = true;
             return true;
         }
+        presentingWithoutSignal = false;
         if (!renderer.HasBackdrop() && ClockMs() - sessionStartMs < 1500) {
             barOwed = true; // no backdrop yet: drawn when it is
             owedBody |= anim.body;
@@ -589,6 +595,7 @@ struct BarRender {
             return false;
         }
         if (renderer.LastPresentBusy()) {
+            presentingWithoutSignal = false;
             if (IsPresentReadyStalled(false, nowMs, readyStalledSinceMs, 1000.0)) {
                 Log(L"render: swap chain Present stayed busy; rebuilding");
                 return false;
@@ -661,7 +668,6 @@ struct BarRender {
     {
         if (capture && !needPrimaryScreen) {
             duplicationRetryAtMs = 0;
-            duplicationRetryLogged = false;
             if (!paused) {
                 capture->SetPaused(true);
                 paused = true;
@@ -684,7 +690,6 @@ struct BarRender {
         }
         if (!capture && !needPrimaryScreen) {
             duplicationRetryAtMs = 0;
-            duplicationRetryLogged = false;
             paused = true;
             return true;
         }
@@ -844,7 +849,7 @@ struct BarRender {
         if (!anyScreenPaused && snap.settings.showClock && snap.settings.showClockSeconds) {
             SYSTEMTIME t{};
             GetLocalTime(&t);
-            idle = DWORD(1000 - t.wMilliseconds) + 16;
+            idle = NextSecondDelayMs(t.wMilliseconds);
         }
         const bool primaryPolling = capture && !paused && capture->RequiresPolling();
         const bool pollPrimary = primaryPolling && (snap.visible || panelHost.HasVisibleGlassScreenPanelOnCaptureMonitor(snap.panels));
@@ -903,7 +908,6 @@ struct BarRender {
     bool missedFrame = false;
     bool panelsMoving = false, barOwed = false, paused = false, anyScreenPaused = false, wasHidden = false;
     ULONGLONG duplicationRetryAtMs = 0;
-    bool duplicationRetryLogged = false;
     bool genieActive = false;
     bool barHadGenie = false;
     GenieSceneSnapshot genieSnap;
@@ -911,6 +915,7 @@ struct BarRender {
     bool wasGlass = false, wasBody = false, wasMusic = false;
     bool owedBody = false, owedMusic = false, pendingBackdropDirty = false;
     double readyStalledSinceMs = 0;
+    bool presentingWithoutSignal = false;
     uint64_t tick = 1; // compositor frames (every wake-up when not paced by the clock)
     winrt::com_ptr<ID3D11Texture2D> frozen; // --debug-capturable only
     RenderMinuteStats stats;

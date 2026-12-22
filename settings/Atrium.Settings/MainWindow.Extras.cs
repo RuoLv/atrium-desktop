@@ -10,26 +10,31 @@ using Windows.UI;
 namespace Atrium.Settings;
 
 // The pages of the bar's newer entries: the now-playing entry (page 15), the folder stack (page 16),
-// Launchpad (page 17) and Spotlight (page 19). Each page is built here when the window first asks
-// for it (ExtrasPage, ExtrasSide), its navigation item with it; its controls read the settings each
-// time the page shows. The previews are module scenes: the card, and the stack as it opens.
+// Launchpad (page 17), Spotlight (page 19) and Sidebar (page 20). Each page is built here when the window
+// first asks for it (ExtrasPage, ExtrasSide), its navigation item with it; its controls read the settings
+// each time the page shows. The previews are module scenes: the card, and the stack as it opens.
 public sealed partial class MainWindow
 {
-    private const int NowPlayingPage = 15, StacksPage = 16, LaunchpadPage = 17, SpotlightPage = 19;
+    private const int NowPlayingPage = 15, StacksPage = 16, LaunchpadPage = 17, SpotlightPage = 19, SidebarPage = 20;
     private static readonly string[] MotionTags = ["off", "subtle", "normal", "vivid"];
     private static readonly int[] StackMaxima = [8, 12, 16, 24];
 
-    private StackPanel? _npMain, _npSide, _stMain, _stSide, _lpMain, _lpSide, _spMain, _spSide;
-    private Border? _npStage, _stStage, _lpStage, _spStage;
-    private Canvas? _npCanvas, _stCanvas, _lpCanvas, _spCanvas;
-    private ModuleScene? _npScene, _stScene, _lpScene, _spScene;
+    private StackPanel? _npMain, _npSide, _stMain, _stSide, _lpMain, _lpSide, _spMain, _spSide, _sbMain, _sbSide;
+    private Border? _npStage, _stStage, _lpStage, _spStage, _sbStage;
+    private Canvas? _npCanvas, _stCanvas, _lpCanvas, _spCanvas, _sbCanvas;
+    private ModuleScene? _npScene, _stScene, _lpScene, _spScene, _sbScene;
     private ToggleTile? _npMenuBarSwitch, _spMenuBarSwitch; // MenuBarToggle
-    private ToggleTile? _spTaskbarSwitch;
+    private ToggleTile? _spTaskbarSwitch, _spWslSwitch;
     private ToggleTile? _lpSwitch, _launchpadSwitch, _lpHideLabelsSwitch, _npSwitch, _npPausedSwitch, _stSwitch, _spSwitch, _spEnhancedSwitch;
+    private ToggleTile? _sbSwitch, _sbClipboardSwitch, _sbRecentSwitch, _sbShelfSwitch;
     private TextBlock? _spEnhancedState;
     private Button? _spEnhancedUpdate;
     private bool _spEnhancedBusy;
-    private SegmentTrack? _lpLayout, _lpMaterial, _lpShortcut, _npMotion, _npRhythm, _stLayout, _stMax, _spShortcut;
+    private SegmentTrack? _lpLayout, _lpMaterial, _lpShortcut, _npMotion, _npRhythm, _stLayout, _stMax, _spShortcut, _sbSideTrack, _sbShortcut;
+    private SegmentTrack? _sbClipSource, _sbClipLimit, _sbRecentLimit;
+    private ToggleTile? _sbClipPaused;
+    private TextBlock? _sbClipNote;
+    private StackPanel? _sbClipLimitRow;
     private StackItemsGroup? _stFoldersGroup, _stFilesGroup;
     private readonly ObservableCollection<StackItemVm> _stFolderVms = [];
     private readonly ObservableCollection<StackItemVm> _stFileVms = [];
@@ -38,13 +43,13 @@ public sealed partial class MainWindow
     private StackPanel ExtrasPage(int page)
     {
         BuildExtras();
-        return page switch { NowPlayingPage => _npMain!, StacksPage => _stMain!, SpotlightPage => _spMain!, _ => _lpMain! };
+        return page switch { NowPlayingPage => _npMain!, StacksPage => _stMain!, SpotlightPage => _spMain!, SidebarPage => _sbMain!, _ => _lpMain! };
     }
 
     private StackPanel ExtrasSide(int page)
     {
         BuildExtras();
-        return page switch { NowPlayingPage => _npSide!, StacksPage => _stSide!, SpotlightPage => _spSide!, _ => _lpSide! };
+        return page switch { NowPlayingPage => _npSide!, StacksPage => _stSide!, SpotlightPage => _spSide!, SidebarPage => _sbSide!, _ => _lpSide! };
     }
 
     private ModuleScene? ExtrasScene(int page) => page switch
@@ -53,12 +58,13 @@ public sealed partial class MainWindow
         StacksPage => _stScene ??= new StacksScene(this, _stStage!, _stCanvas!),
         LaunchpadPage => _lpScene ??= new LaunchpadScene(this, _lpStage!, _lpCanvas!),
         SpotlightPage => _spScene ??= new SpotlightScene(this, _spStage!, _spCanvas!),
+        SidebarPage => _sbScene ??= new SidebarScene(this, _sbStage!, _sbCanvas!),
         _ => null,
     };
 
     // The bar pages' scenes and these pages' (Scenes in MainWindow.Modules.cs).
     private IEnumerable<ModuleScene> WithExtras(ModuleScene?[] scenes) =>
-        scenes.Append(_npScene).Append(_stScene).Append(_lpScene).Append(_spScene).OfType<ModuleScene>();
+        scenes.Append(_npScene).Append(_stScene).Append(_lpScene).Append(_spScene).Append(_sbScene).OfType<ModuleScene>();
 
     // ---- Building ----
 
@@ -69,7 +75,9 @@ public sealed partial class MainWindow
         (_stMain, _stStage, _stCanvas) = StagePage();
         (_lpMain, _lpStage, _lpCanvas) = StagePage();
         (_spMain, _spStage, _spCanvas) = StagePage();
+        (_sbMain, _sbStage, _sbCanvas) = StagePage();
         int at = CenterStack.Children.IndexOf(MainIme) + 1;
+        CenterStack.Children.Insert(at, _sbMain);
         CenterStack.Children.Insert(at, _spMain);
         CenterStack.Children.Insert(at, _lpMain);
         CenterStack.Children.Insert(at, _stMain);
@@ -87,7 +95,7 @@ public sealed partial class MainWindow
             tag => CurrentSettings.LaunchpadMaterial = tag);
         _lpLayout = Segments("launchpadlayout", [("Windowed", "window"), ("Full-screen", "fullscreen")],
             tag => CurrentSettings.LaunchpadLayout = tag);
-        _lpShortcut = ShortcutSegments("launchpadshortcut", [("Alt+`", "alt+backquote"), ("Alt+L", "alt+l"), ("Off", "off")],
+        _lpShortcut = Segments("launchpadshortcut", [("Alt+`", "alt+backquote"), ("Alt+L", "alt+l"), ("Off", "off")],
             tag => CurrentSettings.LaunchpadShortcut = tag);
         _lpSide = Side("Launchpad", _lpSwitch, _launchpadSwitch, _lpHideLabelsSwitch, Row("Keyboard shortcut", _lpShortcut), Row("Display mode", _lpLayout),
             Row("Material", _lpMaterial));
@@ -96,25 +104,138 @@ public sealed partial class MainWindow
         InspectorStack.Children.Add(_lpSide);
         _spSide = BuildSpotlightSide();
         InspectorStack.Children.Add(_spSide);
+        _sbSide = BuildSidebarSide();
+        InspectorStack.Children.Add(_sbSide);
         // Each page reads the settings as it shows (they may have changed elsewhere since).
         _npSide.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => { if (_npSide.Visibility == Visibility.Visible) LoadExtras(); });
         _stSide.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => { if (_stSide.Visibility == Visibility.Visible) LoadExtras(); });
         AddNavItem(NowPlayingPage, Icon.Music, "Now Playing", "12");
         AddNavItem(StacksPage, Icon.Folder, "File Stacks", "10"); // the bar's order: the stack sits left of the tray
         _lpSide.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => { if (_lpSide.Visibility == Visibility.Visible) LoadExtras(); });
-        // Launchpad and Spotlight live under Modules, after Stage Manager.
+        // Launchpad and Spotlight live under Modules, after Stage Manager; Sidebar sits under Menu bar.
         AddNavItem(LaunchpadPage, Icon.LayoutGrid, "Launchpad", "5");
         _spSide.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => { if (_spSide.Visibility == Visibility.Visible) LoadExtras(); });
         AddNavItem(SpotlightPage, Icon.Search, "Spotlight", "17");
+        _sbSide.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => { if (_sbSide.Visibility == Visibility.Visible) LoadExtras(); });
+        AddNavItem(SidebarPage, Icon.LayoutSidebarRight, "Sidebar", "18");
     }
 
+    private StackPanel BuildSidebarSide()
+    {
+        _sbSwitch = Toggle("Sidebar", "Sidebar",
+            "A glass panel at the edge of the screen for clipboard history, recent files and a temporary shelf.",
+            (s, on) =>
+            {
+                s.Sidebar = on;
+                if (on && s.StageManager && s.SidebarOnLeft != s.StageOnRight)
+                    s.SidebarOnLeft = s.StageOnRight;
+                UpdateSidebarControls();
+            });
+        _sbSideTrack = Segments("sidebarside", [("Right side", "right"), ("Left side", "left")],
+            tag =>
+            {
+                CurrentSettings.SidebarOnLeft = tag == "left";
+                UpdateSidebarControls();
+            });
+        _sbClipboardSwitch = Toggle("Clipboard", "Clipboard", "Shows what you copied recently.",
+            (s, on) => { s.SidebarClipboard = on; UpdateSidebarControls(); });
+        _sbRecentSwitch = Toggle("Recent files", "Recent files", "Shows files you opened recently in Windows.",
+            (s, on) => { s.SidebarRecent = on; UpdateSidebarControls(); });
+        _sbShelfSwitch = Toggle("Shelf", "Shelf", "Drop files, images or text here to hold them temporarily.",
+            (s, on) => { s.SidebarShelf = on; UpdateSidebarControls(); });
+        _sbShortcut = Segments("sidebarshortcut", [("Ctrl+Alt+V", "ctrl+alt+v"), ("Alt+V", "alt+v"), ("Off", "off")],
+            tag => CurrentSettings.SidebarShortcut = tag);
+        var panel = Side("Sidebar", _sbSwitch, Row("Position", _sbSideTrack));
+        var sections = new StackPanel
+        {
+            Children =
+            {
+                new TextBlock { Text = Loc.T("Sections"), Style = (Style)Application.Current.Resources["SectionStyle"] },
+                _sbClipboardSwitch,
+                _sbRecentSwitch,
+                _sbShelfSwitch,
+            },
+        };
+        panel.Children.Add(sections);
+        _sbClipSource = Segments("sidebarclipsource", [("System clipboard", "system"), ("Atrium clipboard", "atrium")],
+            tag => { CurrentSettings.SidebarClipboardSource = tag; UpdateSidebarControls(); });
+        _sbClipNote = Text("", "RowNoteStyle");
+        _sbClipLimit = Segments("sidebarcliplimit", [("100", "100"), ("200", "200"), ("500", "500"), ("1000", "1000")],
+            tag => CurrentSettings.SidebarClipboardLimit = tag);
+        _sbClipLimitRow = Row("History limit", _sbClipLimit);
+        _sbClipPaused = Toggle("Pause recording", "Pause recording", "Nothing you copy is saved while paused.",
+            (s, on) => s.SidebarClipboardPaused = on);
+        _sbRecentLimit = Segments("sidebarrecentlimit", [("50", "50"), ("100", "100"), ("200", "200")],
+            tag => CurrentSettings.SidebarRecentLimit = tag);
+        panel.Children.Add(new StackPanel
+        {
+            Children =
+            {
+                new TextBlock { Text = Loc.T("Clipboard source"), Style = (Style)Application.Current.Resources["SectionStyle"] },
+                Row("Source", _sbClipSource),
+                _sbClipNote,
+                _sbClipLimitRow,
+                _sbClipPaused,
+            },
+        });
+        panel.Children.Add(Row("Recent files limit", _sbRecentLimit));
+        panel.Children.Add(Row("Keyboard shortcut", _sbShortcut));
+        return panel;
+    }
+
+    // The Atrium clipboard's storage, as the sidebar keeps it (%LOCALAPPDATA%\Atrium\clipboard).
+    private static long ClipboardStoreBytes()
+    {
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Atrium", "clipboard");
+        return Directory.Exists(dir) ? new DirectoryInfo(dir).EnumerateFiles().Sum(f => f.Length) : 0;
+    }
+
+    private void UpdateSidebarControls()
+    {
+        var s = CurrentSettings;
+        bool stageOnRight = s.StageManager && s.StageOnRight;
+        bool stageOnLeft = s.StageManager && !s.StageOnRight;
+        if (_sbSideTrack != null)
+        {
+            bool was = _loading;
+            _loading = true;
+            Check(_sbSideTrack, s.SidebarOnLeft ? "left" : "right");
+            _loading = was;
+            foreach (var button in _sbSideTrack.Children.OfType<RadioButton>())
+            {
+                bool blocked = button.Tag as string == "right" ? stageOnRight : stageOnLeft;
+                button.IsEnabled = !blocked;
+                ToolTipService.SetToolTip(button, blocked ? Loc.T("Stage Manager is on this side") : null);
+            }
+        }
+        int enabled = (s.SidebarClipboard ? 1 : 0) + (s.SidebarRecent ? 1 : 0) + (s.SidebarShelf ? 1 : 0);
+        _sbClipboardSwitch?.IsEnabled = !s.SidebarClipboard || enabled > 1;
+        _sbRecentSwitch?.IsEnabled = !s.SidebarRecent || enabled > 1;
+        _sbShelfSwitch?.IsEnabled = !s.SidebarShelf || enabled > 1;
+        bool atrium = s.SidebarClipboardSource == "atrium";
+        _sbClipNote?.Text = atrium
+            ? Loc.T("Kept on this PC with a limit you choose; text, images and files; not synced with Win+V.") + " " +
+              string.Format(Loc.T("Space used: {0}"), FormatBytes(ClipboardStoreBytes()))
+            : Loc.T("Synced with Win+V. Up to 25 items; text and images up to 4 MB; no files.");
+        _sbClipLimitRow?.Visibility = atrium ? Visibility.Visible : Visibility.Collapsed;
+        _sbClipPaused?.Visibility = atrium ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string FormatBytes(long bytes) => bytes switch
+    {
+        < 1024 * 1024 => $"{bytes / 1024.0:0.0} KB",
+        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0.0} MB",
+        _ => $"{bytes / (1024.0 * 1024 * 1024):0.0} GB",
+    };
+
     private IconView? _spEnhancedIcon;
+    private Grid? _spEnhancedHint;
 
     private StackPanel BuildSpotlightSide()
     {
         _spSwitch = Toggle("Spotlight", "Spotlight",
             "A field of glass near the top of the screen: type to find apps, Windows' settings and tools, and files.", (s, on) => s.Spotlight = on);
-        _spShortcut = ShortcutSegments("spotlightshortcut", [("Alt+Space", "alt+space"), ("Ctrl+Space", "ctrl+space"), ("Off", "off")],
+        _spShortcut = Segments("spotlightshortcut", [("Alt+Space", "alt+space"), ("Ctrl+Space", "ctrl+space"), ("Off", "off")],
             tag => CurrentSettings.SpotlightShortcut = tag);
         // Not a setting: the service is there or not, and the switch says which.
         _spEnhancedSwitch = new ToggleTile
@@ -141,25 +262,35 @@ public sealed partial class MainWindow
             Foreground = Tokens.Brush("InkSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
         };
-        var enhancedHint = new Grid { ColumnSpacing = Design.SpaceS, Margin = new Thickness(4, -4, 4, 4) };
-        enhancedHint.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        enhancedHint.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _spEnhancedHint = new Grid { ColumnSpacing = Design.SpaceS, Margin = new Thickness(4, -4, 4, 4), Visibility = Visibility.Collapsed };
+        _spEnhancedHint.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _spEnhancedHint.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         Grid.SetColumn(_spEnhancedState, 1);
-        enhancedHint.Children.Add(_spEnhancedIcon);
-        enhancedHint.Children.Add(_spEnhancedState);
+        _spEnhancedHint.Children.Add(_spEnhancedIcon);
+        _spEnhancedHint.Children.Add(_spEnhancedState);
         _spEnhancedUpdate = new Button { Content = Loc.T("Update the search service"), Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
         _spEnhancedUpdate.Click += OnEnhancedSearchUpdate;
+        // Atrium reads WSL itself, with or without the service; shown once a distribution is registered.
+        _spWslSwitch = Toggle("Search WSL files", "Search WSL files",
+            "Finds files in the home folders of running Linux distributions, and lets you type wsl: to search only them. Atrium reads their names itself; enhanced search is not needed.",
+            (s, on) => s.SpotlightWsl = on);
+        _spWslSwitch.Visibility = WslInstalled() ? Visibility.Visible : Visibility.Collapsed;
         // the menu bar's magnifier is on the menu bar's page
         _spTaskbarSwitch = Toggle("Show on the taskbar", "Show on the taskbar", "", (s, on) => s.ShowSpotlight = on);
         _spMenuBarSwitch = MenuBarToggle("spotlight");
         return Side("Spotlight", _spSwitch, _spTaskbarSwitch, _spMenuBarSwitch,
-            Row("Keyboard shortcut", _spShortcut), _spEnhancedSwitch, enhancedHint, _spEnhancedUpdate);
+            Row("Keyboard shortcut", _spShortcut), _spWslSwitch, _spEnhancedSwitch, _spEnhancedHint, _spEnhancedUpdate);
     }
 
-    private void SetEnhancedHint(string text, bool error = false)
+    private static bool WslInstalled() =>
+        Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Lxss", "DefaultDistribution", null) != null;
+
+    // The line under the switch, only while there is something to say: a stopped service, an update, work, an error.
+    private void SetEnhancedHint(string? text, bool error = false)
     {
-        if (_spEnhancedState == null) return;
-        _spEnhancedState.Text = text;
+        if (_spEnhancedState == null || _spEnhancedHint == null) return;
+        _spEnhancedHint.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
+        _spEnhancedState.Text = text ?? "";
         var brush = Tokens.Brush(error ? "RedBrush" : "InkSecondaryBrush");
         _spEnhancedState.Foreground = brush;
         _spEnhancedIcon?.Foreground = brush;
@@ -174,12 +305,7 @@ public sealed partial class MainWindow
         _loading = true;
         _spEnhancedSwitch.IsOn = state != EnhancedSearch.State.Missing;
         _loading = was;
-        string msg = Loc.T(state switch
-        {
-            EnhancedSearch.State.Running => "On: every local drive is searched.",
-            EnhancedSearch.State.Stopped => "Installed, but the service is not running.",
-            _ => "Off: Spotlight searches your own folders.",
-        });
+        string? msg = state == EnhancedSearch.State.Stopped ? Loc.T("Installed, but the service is not running.") : null;
         bool outdated = EnhancedSearch.Outdated();
         if (outdated) msg = Loc.T("A newer search service came with this Atrium.");
         SetEnhancedHint(msg);
@@ -346,38 +472,6 @@ public sealed partial class MainWindow
         return tile;
     }
 
-    private SegmentTrack ShortcutSegments(string group, (string Label, string Tag)[] items, Action<string> set)
-    {
-        var track = new SegmentTrack();
-        var keyStyle = (Style)Application.Current.Resources["KeycapStyle"];
-        var keyText = (Style)Application.Current.Resources["KeycapTextStyle"];
-        foreach (var (label, tag) in items)
-        {
-            object content;
-            if (label.Contains('+'))
-            {
-                var keys = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Design.SpaceXs, VerticalAlignment = VerticalAlignment.Center };
-                foreach (string part in label.Split('+'))
-                    keys.Children.Add(new Border { Style = keyStyle, Child = new TextBlock { Text = part, Style = keyText } });
-                content = keys;
-            }
-            else
-            {
-                content = Loc.T(label);
-            }
-            var button = new RadioButton { GroupName = group, Content = content, Tag = tag, Style = (Style)Application.Current.Resources["SegmentStyle"] };
-            AutomationProperties.SetName(button, label.Contains('+') ? label : Loc.T(label));
-            button.Checked += (_, _) =>
-            {
-                if (_loading) return;
-                set(tag);
-                Changed();
-            };
-            track.Children.Add(button);
-        }
-        return track;
-    }
-
     private SegmentTrack Segments(string group, (string Label, string Tag)[] items, Action<string> set)
     {
         var track = new SegmentTrack();
@@ -422,8 +516,19 @@ public sealed partial class MainWindow
         var s = CurrentSettings;
         _spSwitch?.IsOn = s.Spotlight;
         _spTaskbarSwitch?.IsOn = s.ShowSpotlight;
+        _spWslSwitch?.IsOn = s.SpotlightWsl;
         Check(_spShortcut, s.SpotlightShortcut is "ctrl+space" or "off" ? s.SpotlightShortcut : "alt+space");
         ShowEnhancedSearch();
+        _sbSwitch?.IsOn = s.Sidebar;
+        _sbClipboardSwitch?.IsOn = s.SidebarClipboard;
+        _sbRecentSwitch?.IsOn = s.SidebarRecent;
+        _sbShelfSwitch?.IsOn = s.SidebarShelf;
+        Check(_sbShortcut, s.SidebarShortcut is "alt+v" or "off" ? s.SidebarShortcut : "ctrl+alt+v");
+        Check(_sbClipSource, s.SidebarClipboardSource == "atrium" ? "atrium" : "system");
+        Check(_sbClipLimit, s.SidebarClipboardLimit);
+        _sbClipPaused?.IsOn = s.SidebarClipboardPaused;
+        Check(_sbRecentLimit, s.SidebarRecentLimit);
+        UpdateSidebarControls();
         _lpSwitch?.IsOn = s.Launchpad;
         _launchpadSwitch?.IsOn = s.ShowLaunchpad;
         _lpHideLabelsSwitch?.IsOn = s.LaunchpadHideLabels;

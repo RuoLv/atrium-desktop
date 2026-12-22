@@ -1,6 +1,7 @@
 #include "shell/media_players.h"
 
 #include "shell/shell_launch.h"
+#include "win32_path.h"
 
 #include <tlhelp32.h>
 
@@ -22,6 +23,21 @@ bool SendChord(WORD key)
         in[5 - i].ki.dwFlags = KEYEVENTF_KEYUP;
     }
     return SendInput(UINT(in.size()), in.data(), sizeof(INPUT)) == in.size();
+}
+
+// QQ Music keeps its desktop lyrics in a separate top-level window. Its global
+// Ctrl+Alt+W shortcut can belong to WeChat, so never synthesize it.
+bool ToggleQqMusicLyrics()
+{
+    for (HWND window = nullptr; (window = FindWindowExW(nullptr, window, L"TXGuiFoundation", L"桌面歌词")) != nullptr;) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(window, &pid);
+        if (ExeStemFolded(ProcessImagePath(pid)) != L"qqmusic")
+            continue;
+        const bool shown = (GetWindowLongPtrW(window, GWL_STYLE) & WS_VISIBLE) != 0;
+        return ShowWindowAsync(window, shown ? SW_HIDE : SW_SHOWNOACTIVATE) != FALSE;
+    }
+    return false;
 }
 
 // The full path of the running process `exe`; empty if none runs.
@@ -61,7 +77,7 @@ bool ToggleLyrics(MediaPlayer p)
 {
     switch (p) {
     case MediaPlayer::Netease: return SendChord('D');
-    case MediaPlayer::QqMusic: return SendChord('W');
+    case MediaPlayer::QqMusic: return ToggleQqMusicLyrics();
     default: return false;
     }
 }

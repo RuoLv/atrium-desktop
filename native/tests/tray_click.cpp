@@ -30,6 +30,14 @@ TEST(TrayClickTest, MenuFollow)
         << "custom popup near pointer keeps 8 px tolerance past work area";
     EXPECT_TRUE(ShouldMoveFollowedMenu({1600, 1120, 1800, 1389}, click, monitor, workWithBar, false)) << "custom popup extending >8 px past work area is moved";
     EXPECT_TRUE(ShouldMoveFollowedMenu({1600, 1120, 1800, 1441}, click, monitor, monitor, false)) << "custom popup extending past monitor is moved";
+
+    const RECT left{-1920, 0, 0, 1080};
+    const POINT trayIcon{-130, 1020};
+    EXPECT_TRUE(ShouldMoveFollowedMenu({1750, 960, 1920, 1080}, trayIcon, left, left, true));
+    const POINT anchor = PlaceMenu(trayIcon, 170, 120, left);
+    EXPECT_EQ(anchor.x, -300);
+    EXPECT_EQ(anchor.y, 900);
+    EXPECT_FALSE(ShouldMoveFollowedMenu({-300, 900, -130, 1020}, trayIcon, left, left, true));
 }
 
 TEST(TrayClickTest, ClassicGesture)

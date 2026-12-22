@@ -79,9 +79,10 @@ bool AllowRaise(std::map<HWND, std::pair<int, ULONGLONG>>& raises, HWND target)
 
 bool TrayOverlaps(HWND tray, const RECT& bar, RECT& trayRect)
 {
+    // Keep-window mode leaves Explorer's HWND visible and moving, but with no pixels (#473).
     RECT overlap{};
     return tray && IsWindowVisible(tray) && GetWindowRect(tray, &trayRect) && IntersectRect(&overlap, &trayRect, &bar) && overlap.right - overlap.left > 2 &&
-           overlap.bottom - overlap.top > 2;
+           overlap.bottom - overlap.top > 2 && !IsCleared(tray);
 }
 
 TrayAction GuardTrayTaskbar(HWND visual, HWND input, HWND tray, bool trayOver, bool trayAbove, const RECT& trayRect, const RECT& ours, bool& belowTray,
@@ -153,6 +154,55 @@ bool WindowOverlapsBar(const RECT& windowBounds, const RECT& barZone)
     return IntersectRect(&overlap, &windowBounds, &barZone) != FALSE && overlap.right > overlap.left && overlap.bottom > overlap.top;
 }
 
+bool ExplorerFlyouts::Show(HWND window, HWND foreground)
+{
+    if (!foreground || GetWindow(window, GW_OWNER) != foreground)
+        return false;
+    wchar_t cls[64]{};
+    GetClassNameW(window, cls, ARRAYSIZE(cls));
+    if (wcscmp(cls, L"Microsoft.UI.Content.PopupWindowSiteBridge") != 0 && wcscmp(cls, L"Xaml_WindowedPopupClass") != 0)
+        return false;
+    if (!GetClassNameW(foreground, cls, ARRAYSIZE(cls)) || wcscmp(cls, L"CabinetWClass") != 0)
+        return false;
+    SetForeground(foreground);
+    owner_ = foreground;
+    if (std::ranges::find(popups_, window, &Popup::window) == popups_.end())
+        popups_.push_back({window, {}});
+    return Move(window);
+}
+
+bool ExplorerFlyouts::Hide(HWND window)
+{
+    return std::erase_if(popups_, [window](const Popup& popup) { return popup.window == window; }) != 0;
+}
+
+bool ExplorerFlyouts::Move(HWND window)
+{
+    const auto popup = std::ranges::find(popups_, window, &Popup::window);
+    if (popup == popups_.end())
+        return false;
+    RECT bounds{};
+    if (!GetWindowRect(window, &bounds) || !IsWindowVisible(window) || IsCloakedWindow(window))
+        bounds = {};
+    if (EqualRect(&popup->bounds, &bounds))
+        return false;
+    popup->bounds = bounds;
+    return true;
+}
+
+bool ExplorerFlyouts::SetForeground(HWND foreground)
+{
+    if (popups_.empty() || owner_ == foreground)
+        return false;
+    popups_.clear();
+    return true;
+}
+
+bool ExplorerFlyouts::Overlaps(const RECT& bar) const
+{
+    return std::ranges::any_of(popups_, [&](const Popup& popup) { return WindowOverlapsBar(popup.bounds, bar); });
+}
+
 bool IsMeetingShareToolbarBounds(LONG_PTR exStyle, const RECT& bounds, const RECT& barZone, float scale)
 {
     if (!(exStyle & WS_EX_TOPMOST) || ((exStyle & WS_EX_TRANSPARENT) && (exStyle & WS_EX_LAYERED)))
@@ -187,52 +237,6 @@ bool IsWindowMeetingToolbar(HWND window, LONG_PTR ex, const RECT& bounds, const 
     if (file.size() > 4 && FoldCase(file.substr(file.size() - 4)) == L".exe")
         file.resize(file.size() - 4);
     return IsMeetingShareExeStem(file);
-}
-
-bool ShouldSkipCoverWindow(HWND window, DWORD selfPid)
-{
-    if (!IsWindowVisible(window) || IsIconic(window))
-        return true;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(window, &pid);
-    if (pid == selfPid)
-        return true;
-    BOOL cloaked = FALSE;
-    DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
-    if (cloaked)
-        return true;
-    wchar_t cls[64] = {};
-    GetClassNameW(window, cls, 64);
-    return wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 || wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0;
-}
-
-bool WindowCoversMonitorTileOrFrame(HWND window, HMONITOR monitor, const RECT& boundsMonitor, const RECT& workRect, std::vector<RECT>& tiles)
-{
-    const HMONITOR windowMonitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-    if (windowMonitor != monitor)
-        return false;
-    RECT frame{};
-    if (!GetWindowRect(window, &frame))
-        return false;
-    const std::optional<bool> covered = WindowCoverOnMonitor(windowMonitor, frame, IsZoomed(window) != FALSE, monitor, boundsMonitor);
-    if (!covered)
-        return false;
-    if (*covered)
-        return true;
-    // Snapped side by side, the windows fill the screen as a maximized one does.
-    RECT bounds = frame; // without the invisible resize borders
-    DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds));
-    const int slack = MulDiv(8, int(GetDpiForWindow(window)), 96);
-    if (IsTile(bounds, workRect, slack)) {
-        tiles.push_back(bounds);
-        return TilesFill(tiles, workRect, slack);
-    }
-    return false;
-}
-
-bool TryGetWindowExtendedOrRect(HWND window, RECT& out)
-{
-    return SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &out, sizeof(out))) || GetWindowRect(window, &out);
 }
 
 } // namespace
@@ -274,7 +278,7 @@ bool Bar::ScanMonitorCover(bool checkAppCover, bool checkBarOverlap, bool checkM
             if (TryGetWindowExtendedOrRect(window, bounds)) {
                 if ((ex & WS_EX_TOPMOST) != 0 && IsWindowMeetingToolbar(window, ex, bounds, zone, scale_))
                     return true;
-                if (checkBarOverlap && !nonAppTransient && WindowOverlapsBar(bounds, zone))
+                if (checkBarOverlap && !nonAppTransient && WindowOverlapsBar(EffectiveDodgeBounds(window, bounds), zone))
                     return true;
             }
         }
@@ -328,9 +332,9 @@ void Bar::UpdateCover()
             } else if (!revealedOverGame_ && blocked) {
                 revealed_ = false;
                 leftAt_ = 0;
-                UpdateAutoHide();
             }
         }
+        UpdateAutoHide();
         return;
     }
     covered_ = covered;

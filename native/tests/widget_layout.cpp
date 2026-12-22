@@ -7,6 +7,42 @@
 
 using namespace atrium;
 
+TEST(WidgetLayoutTest, ReconnectMovesLayoutEvenWhenBothPathsWereSeeded)
+{
+    WidgetLayoutData layout;
+    layout.seededDisplays = {L"internal", L"old", L"new"};
+    layout.widgets = {{WidgetKind::Notes, WidgetSize::Small, 2, 3, L"old", {}}, {WidgetKind::Calendar, WidgetSize::Medium, 0, 1, L"old", {}}};
+    layout.widgets.front().content.text = L"keep me";
+    const std::vector<WidgetDisplay> screens{{L"internal"}, {L"new"}};
+    auto identity = [](const std::wstring& id) { return std::vector<BYTE>{BYTE(id == L"internal" ? 1 : 2)}; };
+    ASSERT_TRUE(RebindWidgetDisplays(layout.widgets, screens, identity));
+    EXPECT_FALSE(SeedMissingWidgetDisplays(layout.widgets, layout.seededDisplays, screens, L"internal", true));
+    WidgetLayoutData restored;
+    ASSERT_TRUE(ParseWidgetLayoutJson(SerializeWidgetLayoutJson(layout), L"internal", restored));
+    ASSERT_EQ(restored.widgets.size(), 2u);
+    EXPECT_EQ(restored.widgets.front().display, L"new");
+    EXPECT_EQ(restored.widgets.front().content.text, L"keep me");
+    EXPECT_EQ(restored.widgets.front().col, 2);
+    EXPECT_EQ(restored.widgets.front().row, 3);
+    EXPECT_EQ(restored.widgets.back().display, L"new");
+    EXPECT_EQ(restored.widgets.back().size, WidgetSize::Medium);
+    EXPECT_FALSE(RebindWidgetDisplays(restored.widgets, screens, identity));
+}
+
+TEST(WidgetLayoutTest, ReconnectNeverMergesOrGuessesBetweenLayouts)
+{
+    std::vector<WidgetRecord> widgets{{WidgetKind::Clock, WidgetSize::Small, 0, 0, L"old", {}}};
+    auto same = [](const std::wstring&) { return std::vector<BYTE>{1}; };
+    EXPECT_FALSE(RebindWidgetDisplays(widgets, {{L"new"}}, [](const std::wstring&) { return std::vector<BYTE>{}; }));
+    EXPECT_FALSE(RebindWidgetDisplays(widgets, {{L"new"}, {L"other"}}, same));
+    widgets.push_back({WidgetKind::Notes, WidgetSize::Small, 1, 1, L"other", {}});
+    EXPECT_FALSE(RebindWidgetDisplays(widgets, {{L"new"}}, same));
+    EXPECT_FALSE(
+        RebindWidgetDisplays(widgets, {{L"other"}, {L"internal"}}, [](const std::wstring& id) { return std::vector<BYTE>{BYTE(id == L"internal" ? 1 : 2)}; }));
+    EXPECT_EQ(widgets.front().display, L"old");
+    EXPECT_EQ(widgets.back().display, L"other");
+}
+
 // The card's own numbers come back from the shared layout, so the music widget draws its rows.
 TEST(WidgetLayoutTest, NowPlayingLayoutIsTheCard)
 {
@@ -320,4 +356,46 @@ TEST(WidgetMultiDisplayTest, CrossDisplayDropTargetChoiceAndFullDisplayFallback)
     // Mode "desktop" (only disp-left active): releasing over disp-right stays on disp-left.
     WidgetDropTarget desktopOnly = ResolveWidgetDropTarget({left}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, false, {});
     EXPECT_EQ(desktopOnly.display, L"disp-left");
+}
+
+TEST(WidgetLayoutTest, MenuBarAndBarReserveKeepWidgetPositionsStableAcrossVisibilityModes)
+{
+    // 100% DPI: MenuBar (24 DIP) + kWidgetMargin (24 DIP) = 48 DIP from monitor top,
+    // identical whether the MenuBar holds a top AppBar (always visible) or releases it (fullscreen / auto-hide).
+    const RECT mon{0, 0, 1920, 1080};
+    const WidgetDisplay visibleBars{L"d", nullptr, mon, RECT{0, 24, 1920, 996}, true, 0, BarEdge::Bottom, 1.f, true};
+    const WidgetDisplay autoHideBars{L"d", nullptr, mon, mon, true, 0, BarEdge::Bottom, 1.f, true};
+    const WidgetDisplay noMenuBar{L"d", nullptr, mon, mon, true, 0, BarEdge::Bottom, 1.f, false};
+
+    const RECT waVis = WidgetDisplayWorkArea(visibleBars);
+    const RECT waAuto = WidgetDisplayWorkArea(autoHideBars);
+    EXPECT_TRUE(EqualRect(&waVis, &waAuto));
+    EXPECT_EQ(waVis.top, 24);
+    EXPECT_EQ(waVis.bottom, 1080 - 90);
+    EXPECT_EQ(WidgetDisplayRows(visibleBars), WidgetDisplayRows(autoHideBars));
+
+    const RECT topVis = WidgetDisplayCellRect(visibleBars, 0, 0, WidgetSize::Small, false);
+    const RECT topAuto = WidgetDisplayCellRect(autoHideBars, 0, 0, WidgetSize::Small, false);
+    const RECT topNoMenu = WidgetDisplayCellRect(noMenuBar, 0, 0, WidgetSize::Small, false);
+    EXPECT_TRUE(EqualRect(&topVis, &topAuto));
+    EXPECT_EQ(topVis.top, 48);
+    EXPECT_EQ(topNoMenu.top, 24);
+
+    // 150% DPI on a negative-coordinate secondary display: top row sits at monitor.top + 72 px (48 DIP).
+    const RECT secMon{-2560, 0, 0, 1600};
+    const WidgetDisplay secVis{L"s", nullptr, secMon, RECT{-2560, 36, 0, 1474}, false, 0, BarEdge::Bottom, 1.5f, true};
+    const WidgetDisplay secAuto{L"s", nullptr, secMon, secMon, false, 0, BarEdge::Bottom, 1.5f, true};
+    const RECT secTopVis = WidgetDisplayCellRect(secVis, 0, 0, WidgetSize::Small, true);
+    const RECT secTopAuto = WidgetDisplayCellRect(secAuto, 0, 0, WidgetSize::Small, true);
+    EXPECT_TRUE(EqualRect(&secTopVis, &secTopAuto));
+    EXPECT_EQ(secTopVis.top, 72);
+
+    // Side bar edges also avoid double-deduction when work area already excludes the bar AppBar.
+    const WidgetDisplay leftVis{L"l", nullptr, mon, RECT{84, 24, 1920, 1080}, true, 0, BarEdge::Left, 1.f, true};
+    const WidgetDisplay leftAuto{L"l", nullptr, mon, mon, true, 0, BarEdge::Left, 1.f, true};
+    const RECT waLeftVis = WidgetDisplayWorkArea(leftVis);
+    const RECT waLeftAuto = WidgetDisplayWorkArea(leftAuto);
+    EXPECT_TRUE(EqualRect(&waLeftVis, &waLeftAuto));
+    EXPECT_EQ(waLeftVis.left, 90);
+    EXPECT_EQ(waLeftVis.top, 24);
 }

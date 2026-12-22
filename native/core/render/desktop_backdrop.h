@@ -84,6 +84,7 @@ private:
         std::mutex lock;
         bool done = false, ok = false, abandoned = false, isProgman = true;
         HRESULT error = S_OK;
+        const wchar_t* failedStep = L"CreateForWindow"; // read only after done
         HWND desktop = nullptr;
         winrt::Windows::Graphics::Capture::GraphicsCaptureItem item{nullptr};
         winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool pool{nullptr};

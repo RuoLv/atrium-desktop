@@ -2,17 +2,23 @@
 // Apple menu (a click opens Atrium's settings), and on the right the entries chosen in menuBarItems
 // (the tray, input method, weather, Bluetooth, battery, network, the control centre, now playing, the
 // clock: the bar's own entries in the bar's order, opening the same panels below it), with the
-// apps kept on it (menuBarApps) to their left: an app with a tray icon shows that icon as the tray
-// panel does (its live picture, the red dot while it waits for attention, its clicks and its menu),
-// others their app's icon. An app bar:
+// apps kept on it (menuBarApps) to their left. A kept app shows its live tray icon(s), as the tray panel
+// does (the live picture, the red dot while it waits for attention, its clicks and its menu); while it has
+// no tray icon its slot shows the app's own icon and a click starts it, unless menuBarAppsRunningOnly is
+// on, in which case the slot is absent and its pin and place are kept for the next run. An app bar:
 // it keeps its strip of the screen, so maximized windows end below it; a full-screen app in front
 // has the screen and the bar goes meanwhile. Three looks (menuBarStyle): light and dark (the
 // system's acrylic blur of what is behind, tinted), transparent (no backdrop; the ink follows what is
 // behind it region by region, as the bar's popups do: an invisible piece of the bar's glass measures it).
-// App icons can use the same ink as the controls or keep their original colours.
+// App icons can use the same ink as the controls or keep their original colours. When it steps
+// aside follows menuBarAutoHide, as the taskbar's autoHide: never (its strip stays, maximized
+// windows end below it, a full-screen app takes the screen unless menuBarFullscreenHide is off),
+// fullscreen (a maximized, tiled or full-screen window takes the screen) or always (only the
+// top edge brings it back). menuBarDodge also hides it under an overlapping window.
 #pragma once
 
 #include "icon_image.h"
+#include "motion.h"
 #include "pinned_app.h"
 #include "render/music_bars.h"
 #include "shell/displays.h"
@@ -28,9 +34,11 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -38,6 +46,7 @@
 
 namespace atrium {
 
+class IconPack;
 struct TrayIcon;
 
 struct MenuBarNetSpeed {
@@ -65,6 +74,9 @@ constexpr MenuBarStyle ParseMenuBarStyle(std::wstring_view name)
                                     MenuBarStyle::Light;
 }
 
+// Windows' "Show animations in Windows" setting.
+bool MenuBarAnimationsEnabled();
+
 // #370-4: MenuBar IME item visibility is governed by menuBar && "ime" in menuBarItems,
 // independent of the Dock's imeStatus switch.
 inline bool MenuBarShowsIme(bool menuBarOn, const std::vector<std::wstring>& items) { return menuBarOn && std::ranges::find(items, L"ime") != items.end(); }
@@ -72,6 +84,129 @@ inline bool MenuBarShowsIme(bool menuBarOn, const std::vector<std::wstring>& ite
 inline bool ShouldEnableImeWatcher(bool barOn, bool imeStatus, bool menuBarOn, const std::vector<std::wstring>& menuBarItems)
 {
     return (barOn && imeStatus) || MenuBarShowsIme(menuBarOn, menuBarItems);
+}
+
+// A saved app's resolved executable and package family, either of which can identify its live tray icon.
+inline bool SameMenuBarAppIdentity(const std::pair<std::wstring, std::wstring>& a, const std::pair<std::wstring, std::wstring>& b)
+{
+    return (!a.first.empty() && a.first == b.first) || (!a.second.empty() && a.second == b.second);
+}
+
+enum class MenuBarAppInsertResult { Added, Existing, Full, Unmapped };
+
+using MenuBarAppId = std::pair<std::wstring, std::wstring>;
+using MenuBarAppAnchor = std::optional<MenuBarAppId>;
+
+namespace menu_bar_detail {
+
+template<class IdentityOf>
+std::optional<size_t> AnchorIndex(const std::vector<PinnedApp>& apps, const MenuBarAppAnchor& previous, const MenuBarAppAnchor& next, IdentityOf&& identityOf)
+{
+    const auto find = [&](const MenuBarAppId& id) {
+        return std::ranges::find_if(apps, [&](const PinnedApp& app) { return SameMenuBarAppIdentity(identityOf(app), id); });
+    };
+    if (next)
+        if (const auto at = find(*next); at != apps.end())
+            return size_t(at - apps.begin());
+    if (previous)
+        if (const auto at = find(*previous); at != apps.end())
+            return size_t(at - apps.begin()) + 1;
+    return std::nullopt;
+}
+
+template<class IdentityOf> bool MoveBetween(std::vector<PinnedApp>& apps, const MenuBarAppId& source, const MenuBarAppAnchor& previous,
+                                            const MenuBarAppAnchor& next, IdentityOf&& identityOf)
+{
+    const auto sourceIt = std::ranges::find_if(apps, [&](const PinnedApp& app) { return SameMenuBarAppIdentity(identityOf(app), source); });
+    if (sourceIt == apps.end())
+        return false;
+    std::vector<PinnedApp> changed = apps;
+    const size_t from = size_t(sourceIt - apps.begin());
+    PinnedApp moving = std::move(changed[from]);
+    changed.erase(changed.begin() + ptrdiff_t(from));
+    const auto insert = changed.empty() ? std::optional<size_t>(0) : AnchorIndex(changed, previous, next, identityOf);
+    if (!insert)
+        return false;
+    changed.insert(changed.begin() + ptrdiff_t(*insert), std::move(moving));
+    apps = std::move(changed);
+    return true;
+}
+
+template<class IdentityOf> MenuBarAppInsertResult InsertBetween(std::vector<PinnedApp>& apps, const PinnedApp& pin, const MenuBarAppAnchor& previous,
+                                                                const MenuBarAppAnchor& next, const MenuBarAppId& identity, IdentityOf&& identityOf)
+{
+    if (std::ranges::any_of(apps, [&](const PinnedApp& app) { return SameMenuBarAppIdentity(identityOf(app), identity); }))
+        return MenuBarAppInsertResult::Existing;
+    if (apps.size() >= 16)
+        return MenuBarAppInsertResult::Full;
+    const auto insert = apps.empty() ? std::optional<size_t>(0) : AnchorIndex(apps, previous, next, identityOf);
+    if (!insert)
+        return MenuBarAppInsertResult::Unmapped;
+    apps.insert(apps.begin() + ptrdiff_t(*insert), pin);
+    return MenuBarAppInsertResult::Added;
+}
+
+} // namespace menu_bar_detail
+
+// SettingsServer::Modify calls this for saved first and current second. The persistent result is never overwritten by the preview result.
+class MenuBarInsertChange {
+public:
+    MenuBarInsertChange(PinnedApp pin, MenuBarAppAnchor previous, MenuBarAppAnchor next, MenuBarAppId identity)
+        : pin_(std::move(pin)),
+          previous_(std::move(previous)),
+          next_(std::move(next)),
+          identity_(std::move(identity))
+    {
+    }
+    template<class IdentityOf> void Apply(std::vector<PinnedApp>& apps, IdentityOf&& identityOf)
+    {
+        if (!started_) {
+            started_ = true;
+            persisted_ = menu_bar_detail::InsertBetween(apps, pin_, previous_, next_, identity_, identityOf);
+        } else if (persisted_ == MenuBarAppInsertResult::Added) {
+            (void)menu_bar_detail::InsertBetween(apps, pin_, previous_, next_, identity_, identityOf);
+        }
+    }
+    MenuBarAppInsertResult PersistedResult() const { return persisted_; }
+
+private:
+    PinnedApp pin_;
+    MenuBarAppAnchor previous_, next_;
+    MenuBarAppId identity_;
+    bool started_ = false;
+    MenuBarAppInsertResult persisted_ = MenuBarAppInsertResult::Existing;
+};
+
+class MenuBarReorderChange {
+public:
+    MenuBarReorderChange(MenuBarAppId source, MenuBarAppAnchor previous, MenuBarAppAnchor next)
+        : source_(std::move(source)),
+          previous_(std::move(previous)),
+          next_(std::move(next))
+    {
+    }
+    template<class IdentityOf> void Apply(std::vector<PinnedApp>& apps, IdentityOf&& identityOf)
+    {
+        if (!started_) {
+            started_ = true;
+            moved_ = menu_bar_detail::MoveBetween(apps, source_, previous_, next_, identityOf);
+        } else if (moved_) {
+            (void)menu_bar_detail::MoveBetween(apps, source_, previous_, next_, identityOf);
+        }
+    }
+    bool Moved() const { return moved_; }
+
+private:
+    MenuBarAppId source_;
+    MenuBarAppAnchor previous_, next_;
+    bool started_ = false, moved_ = false;
+};
+
+inline MenuBarAppId MenuBarIdentityWithPackageFamily(MenuBarAppId identity, const std::wstring& trayPackageFamily)
+{
+    if (identity.second.empty())
+        identity.second = trayPackageFamily;
+    return identity;
 }
 
 // Pure display selection for the menu bar (follows dockDisplayMode; primary first when multiple).
@@ -106,6 +241,194 @@ inline std::vector<std::wstring> ResolveMenuBarDisplays(bool menuBarOn, const st
 // Trim transparent padding and isolate the mark from a solid icon tile. Source pixels stay untouched.
 IconImage MenuBarMask(const IconImage& image);
 
+// When the menu bar steps aside (menuBarAutoHide, menuBarFullscreenHide, menuBarDodge).
+struct MenuBarVisibility {
+    std::wstring autoHide = L"never"; // never | fullscreen | always
+    bool fullscreenHide = true;            // never mode: a full-screen app in front steps it aside
+    bool dodge = false;                    // also when an ordinary window overlaps the bar
+    bool operator==(const MenuBarVisibility&) const = default;
+};
+
+// True when another display occupies any part of the strip directly above `seated`, so rigid
+// above-edge sliding would bleed onto that upper monitor.
+inline bool HasDisplayAbove(const std::vector<DisplayInfo>& displays, HMONITOR current, RECT seated)
+{
+    const LONG height = seated.bottom - seated.top;
+    if (height <= 0)
+        return false;
+    return std::ranges::any_of(displays, [&](const DisplayInfo& d) {
+        return d.monitor != current && d.bounds.left < seated.right && d.bounds.right > seated.left && d.bounds.bottom > seated.top - height &&
+               d.bounds.top < seated.top;
+    });
+}
+
+struct MenuBarSlideFrame {
+    RECT windowRect{};
+    int contentOffsetPx = 0;
+    float contentAlpha = 1.f;
+    bool reserveFullBuffer = false;
+};
+
+// Slide-in / retract state for the menu bar (DESIGN.md §8: Ease Out 240 ms in, faster 160 ms out,
+// interruptible from the current progress).
+struct MenuBarSlideState {
+    static constexpr double kSlideInMs = 240.0;
+    static constexpr double kSlideOutMs = 160.0;
+
+    float value = 0.f;      // 0 = hidden above top edge, 1 = fully shown
+    float startValue = 0.f; // progress when the current transition began
+    double startMs = 0.0;
+    bool retracting = false;
+
+    void BeginShow(double nowMs, bool animate)
+    {
+        retracting = false;
+        if (!animate) {
+            value = startValue = 1.f;
+            startMs = 0.0;
+            return;
+        }
+        startValue = value;
+        startMs = nowMs;
+    }
+
+    void BeginHide(double nowMs)
+    {
+        retracting = true;
+        startValue = value;
+        startMs = nowMs;
+    }
+
+    void ResetHidden()
+    {
+        value = startValue = 0.f;
+        startMs = 0.0;
+        retracting = false;
+    }
+
+    // Advances to `nowMs`. Returns true while animating; sets `finishedHide` once retract reaches 0.
+    bool Step(double nowMs, bool& finishedHide)
+    {
+        finishedHide = false;
+        if (retracting) {
+            const float u = float(std::clamp((nowMs - startMs) / kSlideOutMs, 0.0, 1.0));
+            value = startValue * (1.f - motion::EaseOut(u));
+            if (u >= 1.f || value <= 0.005f) {
+                value = 0.f;
+                finishedHide = true;
+                return false;
+            }
+            return true;
+        }
+        if (value < 0.999f) {
+            const float u = float(std::clamp((nowMs - startMs) / kSlideInMs, 0.0, 1.0));
+            value = startValue + (1.f - startValue) * motion::EaseOut(u);
+            if (u >= 1.f || value >= 0.999f) {
+                value = 1.f;
+                return false;
+            }
+            return true;
+        }
+        value = 1.f;
+        return false;
+    }
+
+    // Computes the HWND rectangle and D2D content offset/opacity for the current slide progress.
+    // Acrylic slides the HWND itself so backdrop and content move as one solid strip (SetWindowRgn
+    // does not clip DWM Acrylic); when another monitor sits directly above, the HWND stays pinned
+    // to `seated.top` and shrinks height while keeping a full-size swap chain. Transparent keeps
+    // the HWND stationary (for backdrop ink sampling) and translates + fades in D2D.
+    MenuBarSlideFrame Frame(RECT seated, bool transparent, bool hasMonitorAbove) const
+    {
+        const int fullH = std::max(1, int(seated.bottom - seated.top));
+        const int offsetPx = int(std::lround(-float(fullH) * (1.f - value)));
+        if (offsetPx >= 0 && value >= 0.999f)
+            return {seated, 0, 1.f, false};
+        if (transparent)
+            return {seated, offsetPx, value, false};
+        if (!hasMonitorAbove)
+            return {RECT{seated.left, seated.top + offsetPx, seated.right, seated.bottom + offsetPx}, 0, 1.f, false};
+        const int visiblePx = std::max(1, fullH + offsetPx);
+        return {RECT{seated.left, seated.top, seated.right, seated.top + visiblePx}, offsetPx, 1.f, true};
+    }
+};
+
+inline size_t MenuBarInsertSlot(const std::vector<float>& centers, float x)
+{
+    size_t slot = 0;
+    while (slot < centers.size() && x >= centers[slot])
+        ++slot;
+    return slot;
+}
+
+// visualApps is the left-to-right app order after lifting the dragged slot. The result is an insertion index for a new pin,
+// or the moving pin's final index after removing it from the old order.
+inline size_t MenuBarAppDropIndex(const std::vector<size_t>& visualApps, size_t hole, size_t appCount, std::optional<size_t> movingApp = std::nullopt)
+{
+    hole = std::min(hole, visualApps.size());
+    if (!movingApp)
+        return hole < visualApps.size() ? visualApps[hole] : appCount;
+    if (*movingApp >= appCount || appCount == 0)
+        return 0;
+    std::vector<size_t> remaining;
+    remaining.reserve(appCount - 1);
+    for (size_t i = 0; i < appCount; ++i)
+        if (i != *movingApp)
+            remaining.push_back(i);
+    auto position = [&](size_t app) { return size_t(std::ranges::find(remaining, app) - remaining.begin()); };
+    for (size_t i = hole; i < visualApps.size(); ++i)
+        if (visualApps[i] != *movingApp)
+            return position(visualApps[i]);
+    for (size_t i = hole; i-- > 0;)
+        if (visualApps[i] != *movingApp)
+            return position(visualApps[i]) + 1;
+    return *movingApp;
+}
+
+inline bool MoveMenuBarApp(std::vector<PinnedApp>& apps, size_t from, size_t to)
+{
+    if (from >= apps.size() || to >= apps.size())
+        return false;
+    if (from == to)
+        return true;
+    PinnedApp moved = std::move(apps[from]);
+    apps.erase(apps.begin() + ptrdiff_t(from));
+    apps.insert(apps.begin() + ptrdiff_t(to), std::move(moved));
+    return true;
+}
+
+struct MenuBarDropTarget {
+    size_t appIndex = 0; // new pin insertion index, or the dragged pin's final index
+    POINT center{};      // the insertion hole's icon centre, in screen pixels
+};
+
+// A non-activating, click-through icon layer shared by tray-to-bar and in-bar drags.
+class MenuBarDragOverlay {
+public:
+    explicit MenuBarDragOverlay(HINSTANCE instance);
+    void Show(const TrayIcon& icon, POINT center);
+    void Move(POINT center);
+    void Drop(POINT center);
+    void Cancel();
+    bool Visible() const { return surface_.Visible(); }
+    bool Following() const { return surface_.Visible() && !dropping_; }
+    POINT Center() const { return center_; }
+
+private:
+    static constexpr UINT_PTR kDropTimer = 0x4D44;
+    static constexpr double kDropMs = 180;
+    void Place(POINT center);
+
+    Surface surface_;
+    std::shared_ptr<const IconImage> image_, inked_;
+    bool inkedOnLight_ = false;
+    POINT center_{}, dropFrom_{}, dropTo_{};
+    double dropStarted_ = 0;
+    bool dropping_ = false;
+};
+
+MenuBarDragOverlay& SharedMenuBarDragOverlay();
+
 class MenuBar {
 public:
     explicit MenuBar(HINSTANCE instance, std::wstring display = {}, bool ownsSources = true);
@@ -113,8 +436,14 @@ public:
     MenuBar(const MenuBar&) = delete;
     MenuBar& operator=(const MenuBar&) = delete;
 
-    // On or off, its look, its entries (kMenuBarItems ids) and the apps kept on it. UI thread.
-    void Apply(bool on, MenuBarStyle style, const std::vector<std::wstring>& items, const std::vector<PinnedApp>& apps, bool monochrome);
+    // On or off, its look, its entries (kMenuBarItems ids), the apps kept on it, and when it
+    // steps aside (MenuBarVisibility); appsRunningOnly keeps a kept app's slot only while it has
+    // a live tray icon. UI thread.
+    void Apply(bool on, MenuBarStyle style, const std::vector<std::wstring>& items, const std::vector<PinnedApp>& apps, bool monochrome,
+               const MenuBarVisibility& visibility = {}, bool appsRunningOnly = false);
+    // Pictures of the active icon pack replace the kept apps' own icons (docs/ICON-PACKS.md);
+    // nullptr returns to the Windows icons. Live tray icons keep theirs. UI thread.
+    void SetIconPack(std::shared_ptr<IconPack> pack);
     bool On() const { return on_; }
     const std::wstring& DisplayOverride() const { return displayOverride_; }
     bool SetDisplayOverride(std::wstring display);
@@ -137,6 +466,7 @@ public:
     bool BtPresent() const { return btPresent_; }
     bool BtOn() const { return btOn_; }
     const MenuBarNetSpeed& CurrentNetSpeed() const { return netSpeed_; }
+    bool SamplesNetwork() const { return on_ && net_.Active(); }
     NetworkSnapshot CurrentNetwork() const { return net_.Snapshot(); }
     const MenuBarSysMon& CurrentSysMon() const { return sysMon_; }
     const QuotaReading& CurrentQuota() const { return quota_; }
@@ -147,6 +477,11 @@ public:
     // The bar's glass on screen (popups open below it), and an entry's ("#control", "#clock").
     RECT BarRect() const { return rect_; }
     RECT EntryRect(const std::wstring& key) const;
+    // A tray icon dragged over this bar. Take freezes the target until the settings change is applied.
+    const std::vector<PinnedApp>& Apps() const { return apps_; }
+    std::optional<MenuBarDropTarget> TrackAppDrop(POINT screen);
+    std::optional<MenuBarDropTarget> TakeAppDrop(POINT screen);
+    void CancelAppDrop();
 
     // The control centre, or its Wi-Fi, Bluetooth, weather or network page alone.
     std::function<void(RECT anchor, RECT bar)> onControl, onWifi, onBluetooth, onWeather, onNetSpeed, onClock, onTray, onNowPlaying;
@@ -156,10 +491,12 @@ public:
     std::function<void(const Weather& weather)> onWeatherChanged;
     std::function<void(bool btPresent, bool btOn)> onRadioChanged;
     std::function<void(const MenuBarNetSpeed& speed)> onNetSpeedChanged;
+    std::function<void(NetworkMonitor&)> sampleNetwork;
     std::function<void()> onNetSampled;
     std::function<void(const MenuBarSysMon& usage)> onSysMonChanged;
     std::function<void(const QuotaReading& quota)> onQuotaChanged;
     std::function<void(const PinnedApp& app)> onApp; // a kept app: to its window, or started
+    std::function<bool(size_t from, size_t to)> onAppReorder; // final pin index; saves and synchronously applies the new order
     // A kept app's program (lower case; empty for a packaged app) and package family (lower case).
     std::function<std::pair<std::wstring, std::wstring>(const PinnedApp& app)> appIdentity;
     // Its tray icon(s) now (TrayModel), empty when it has none; whether that waits for attention; click & hover.
@@ -179,6 +516,7 @@ private:
         std::wstring key; // left: "#atrium", "#settings", "#files"; right: "#ime", "#weather", "#bluetooth", ...
         float left = 0, right = 0; // DIP: its content and kPad either side; neighbours abut
         float text = 0;            // the advance of its text (of one value, for the monitors)
+        std::wstring motionKey;    // stable across app reordering
     };
     struct AppSlot {
         size_t appIndex = 0;
@@ -197,7 +535,7 @@ private:
     static constexpr UINT kMsgRadio = WM_APP + 3;
     static constexpr UINT kMsgSysMon = WM_APP + 4;
     static constexpr UINT kMsgQuota = WM_APP + 5;
-    // DESIGN.md §11: every entry is its content (a mark's ink, a text's advance) with kPad either side,
+    // DESIGN.md §12: every entry is its content (a mark's ink, a text's advance) with kPad either side,
     // the entries abut (16 between what shows, hover plates touching), kEdge from the screen's edges. Marks
     // are centred on the datum line in the 16 icon box; all text is Body on one baseline, its cap height
     // centred on the same line (kTextShift moves DirectWrite's centred line box there).
@@ -215,9 +553,10 @@ private:
     bool Message(UINT m, WPARAM w, LPARAM l, LRESULT& result);
     bool HandleAppBarNotice(WPARAM w, LPARAM l);
     bool HandleStateMessage(UINT m, WPARAM w, LPARAM l);
-    bool MouseMessage(UINT m, POINT pt);
+    bool MouseMessage(UINT m, WPARAM w, POINT pt);
     bool TimerMessage(WPARAM w);
     void ScheduleClockTimer();
+    void TickNetwork();
     void Paint(Canvas& c);
     void PaintGroup(Canvas& c, const InkField& field, size_t begin, size_t end, InkFade& fade);
     void PaintEntry(Canvas& c, const Item& it, D2D1_COLOR_F ink);
@@ -236,7 +575,10 @@ private:
     float PrepareSlot(size_t slot);
     HMONITOR ResolveMonitor(MONITORINFO& mi) const;
     void Place(bool reRegister = false);
+    static constexpr UINT_PTR kFinishHideTimer = 0x4D37;
+    MenuBarSlideFrame CurrentSlideFrame() const;
     void UpdateShown();
+    void FinishHide(bool force = false);
     void UpdateFullscreenStepping();
     void ShowOrRaiseSurface(HWND hwnd, bool wasVisible, bool osVisible);
     void WatchPointer();
@@ -246,9 +588,13 @@ private:
         bool protectedAbove = false;
     };
     CoverScan ScanCoverAbove(bool scanAll = false) const;
+    // The auto-hide cover scan: a window filling the monitor (maximized, full-screen or tiled),
+    // and with checkOverlap an ordinary window over the bar's strip (menuBarDodge).
+    bool ScanMonitorCover(bool checkFill, bool checkOverlap) const;
     void GuardStacking();
     void UpdateAppBar(bool on, bool reRegister = false);
     void ApplyBackdrop();
+    void ClearBackdrop();
     void UpdateSources(); // the weather and the radios are read while their entries show
     void WeatherChanged(); // a new reading from the weather source
     void StopRadios();
@@ -258,7 +604,30 @@ private:
     void PruneSlotBitmaps();
     int ItemAt(POINT px) const;
     bool SyncAppSlots();
+    void BeginAppDropPreview(std::optional<size_t> sourceSlot);
+    std::optional<MenuBarDropTarget> TrackAppDropAt(POINT screen, bool external);
+    void ResetAppDropPreview();
+    void CancelAppDragging();
+    bool SettleAppDropForApply(bool appsChanged, bool slotsModeChanged);
+    void ApplyKeptApps(const std::vector<PinnedApp>& apps, bool appsChanged, bool slotsModeChanged);
+    void ApplyBarWhileOn(bool on, bool visibilityChanged, bool changed, bool iconsChanged, bool settleDrop);
+    void StartBar();
+    void StopBar();
+    bool StartKeptAppDrag(POINT screen);
+    bool OnMenuMouseMove(WPARAM w, POINT pt);
+    bool OnMenuMouseLeave();
+    bool OnMenuLeftDown(POINT pt);
+    bool OnMenuLeftUp(POINT pt);
+    bool OnMenuRightUp(POINT pt);
+    bool AdvanceDragMotion(Canvas& c);
+    void LayoutTitles(float& x);
+    void LayoutStatusEntries(float& r);
+    void LayoutKeptApps(float& r);
+    void UpdateDragOffsets(const std::map<std::wstring, float>& oldPositions);
+    std::wstring AppMotionKey(size_t slot) const;
     std::shared_ptr<const TrayIcon> TrayForSlot(size_t slot) const;
+    // The image a dragged slot shows while it follows the pointer: its tray icon, else the app's own icon.
+    std::shared_ptr<const IconImage> DragImageForSlot(size_t slot) const;
     void PaintApp(Canvas& c, size_t slot, float cx, float mid, D2D1_COLOR_F ink);
     void ArmHoverTip();
     void ShowHoverTip();
@@ -277,12 +646,15 @@ private:
     bool shown_ = false; // on screen (not stepped aside for a full-screen app)
     bool steppedAside_ = false;
     bool revealed_ = false;
+    bool hasMonitorAbove_ = false;
+    MenuBarSlideState slide_;
     HWND shellFullscreenHwnd_ = nullptr;
     EdgeDwellState edgeDwell_;
     ULONGLONG leftAt_ = 0;
     std::map<HWND, std::pair<int, ULONGLONG>> raises_;
     MenuBarStyle style_ = MenuBarStyle::Light; // as chosen
     bool monochrome_ = true;
+    MenuBarVisibility visibility_; // when to step aside (never keeps its strip of the screen)
     bool systemLight_ = true;                  // Windows' theme, for MenuBarStyle::System
     MenuBarStyle Look() const { return style_ != MenuBarStyle::System ? style_ : systemLight_ ? MenuBarStyle::Light : MenuBarStyle::Dark; }
     std::vector<std::wstring> shownItems_;
@@ -297,6 +669,16 @@ private:
     int hover_ = -1;   // the entry under the pointer (a grey plate answers it)
     kit::States states_; // the plates' eased hover and press, by entry key
     bool tracking_ = false;
+    POINT appDragStart_{};
+    bool appDragArmed_ = false, appDragging_ = false;
+    size_t draggedSlot_ = 0, draggedApp_ = 0;
+    bool dropPreview_ = false, dropDirty_ = false;
+    std::optional<size_t> dropSourceSlot_, dropSourceApp_;
+    std::vector<float> dropCenters_;
+    std::vector<size_t> dropApps_;
+    size_t dropInsert_ = 0;
+    std::map<std::wstring, float> dragOffsets_;
+    double dragMotionMs_ = 0;
     SystemStatus status_;
     std::wstring ime_;
     std::shared_ptr<MusicFeed> musicFeed_;
@@ -323,7 +705,9 @@ private:
     HANDLE quotaQuit_ = nullptr;
     QuotaReading quota_;
     std::wstring quotaUrl_, quotaToken_, quotaUser_;
+    std::shared_ptr<IconPack> iconPack_; // the active pack (shared with the icon reader)
     std::vector<PinnedApp> apps_;
+    bool appsRunningOnly_ = false; // a kept app's slot only while it has a live tray icon
     std::vector<std::pair<std::wstring, std::wstring>> appIds_; // appIdentity of each
     std::vector<IconImage> appIcons_; // by apps_, once read (empty meanwhile)
     std::vector<AppSlot> appSlots_;   // expanded slots (N instances -> N slots)

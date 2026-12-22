@@ -2,6 +2,8 @@ param(
     [string]$ZipPath,
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [switch]$SmokeStart,
+    [ValidateRange(0, 10000)][int]$DesktopCycles = 0,
+    [string]$RecoveryDirectory = '',
     [string]$EvidenceDirectory = '',
     [int]$UiaTimeoutMs = 10000,
     [string]$PipeName = '',
@@ -11,6 +13,8 @@ param(
     [string]$HangUiaStep = ''
 )
 $ErrorActionPreference = 'Stop'
+if ($DesktopCycles -and (!$SmokeStart -or $SkipRunningProcessCheck)) { throw 'Desktop input requires an isolated -SmokeStart.' }
+if ($RecoveryDirectory -and !$DesktopCycles) { throw 'Resource recovery needs -DesktopCycles.' }
 if ($UiaTimeoutMs -lt 100) { throw "UiaTimeoutMs must be >= 100 (got $UiaTimeoutMs)." }
 if (!$ZipPath) {
     $candidates = @(Get-ChildItem -LiteralPath (Join-Path $Root 'dist') -Filter 'Atrium-*-win-x64.zip' -ErrorAction SilentlyContinue)
@@ -551,9 +555,11 @@ namespace AtriumVerify
         try {
             $coreArgs = "--development --data-dir $(Format-ProcessArg $smokeDataDir) --ready-event $eventName"
             if ($PipeName) { $coreArgs += " --pipe-name $(Format-ProcessArg $PipeName)" }
+            $startup = [Diagnostics.Stopwatch]::StartNew()
             $proc = Start-Process -FilePath $core -ArgumentList $coreArgs -WorkingDirectory $temp -WindowStyle Hidden -PassThru
             Add-JobProcess $job $proc
             $readyOk = $ready.WaitOne(15000)
+            $coreMs = $startup.ElapsedMilliseconds
             $exited = $proc.HasExited
             if (!$readyOk -or $exited) {
                 throw "Atrium.exe failed smoke startup (ready=$readyOk, exited=$exited" + $(if ($exited) { ", exitCode=$($proc.ExitCode)" } else { '' }) + ').'
@@ -611,6 +617,17 @@ namespace AtriumVerify
                     [int64]$conflict.revision -ne $expectedRev -or $null -eq $conflict.saved) {
                     throw "Expected conflict at revision ${expectedRev}: $($conflict | ConvertTo-Json -Compress)"
                 }
+                if ($DesktopCycles) {
+                    $state.saved.launchpadShortcut = 'alt+l'
+                    $state.saved.launchpadLayout = 'fullscreen'
+                    $state.saved.spotlight = $true
+                    $state.saved.spotlightShortcut = 'alt+space'
+                    $state.saved.spotlightWsl = $false
+                    $state.saved.sidebar = $true
+                    $state.saved.sidebarClipboard = $false
+                    $state.saved.sidebarRecent = $false
+                    $state.saved.sidebarShortcut = 'ctrl+alt+v'
+                }
                 $commitReq = @{
                     op = 'commit'
                     instanceId = $expectedInstanceId
@@ -630,15 +647,22 @@ namespace AtriumVerify
             $settingsWaitHandles.Add($sReady1)
             $sArgs1 = "--development --data-dir $(Format-ProcessArg $smokeDataDir) --page clock --require-core-ready --ready-event $sEvent1"
             if ($PipeName) { $sArgs1 += " --pipe-name $(Format-ProcessArg $PipeName)" }
+            $startup.Restart()
             $sProc1 = Start-Process -FilePath $settingsExe -ArgumentList $sArgs1 -WorkingDirectory $temp -PassThru
             $settingsProcs.Add($sProc1)
             Add-JobProcess $job $sProc1
             if (!$sReady1.WaitOne(20000) -or $sProc1.HasExited) { throw 'Atrium.Settings.exe failed first smoke startup.' }
+            $settingsMs = $startup.ElapsedMilliseconds
             $hwnd1Text = Invoke-UiaStep 'first-find-window' 'Atrium.Settings.Window' ([IntPtr]::Zero) `
                 @('find-window', "$($sProc1.Id)", 'Atrium.Settings.Window')
             $hwnd1 = [IntPtr]([int64]$hwnd1Text)
             [void](Invoke-UiaStep 'first-wait-toggle' 'ClockSecondsSwitch' $hwnd1 @('wait-toggle', "$($hwnd1.ToInt64())", 'ClockSecondsSwitch', '0'))
-            [void](Invoke-UiaStep 'first-toggle' 'ClockSecondsSwitch' $hwnd1 @('toggle', "$($hwnd1.ToInt64())", 'ClockSecondsSwitch'))
+            if ($DesktopCycles) {
+                & "$PSScriptRoot/ci/desktop-interaction.ps1" -CoreId $proc.Id -SettingsWindow $hwnd1 `
+                    -Cycles $DesktopCycles -RecoveryDirectory $RecoveryDirectory
+            } else {
+                [void](Invoke-UiaStep 'first-toggle' 'ClockSecondsSwitch' $hwnd1 @('toggle', "$($hwnd1.ToInt64())", 'ClockSecondsSwitch'))
+            }
             [void](Invoke-UiaStep 'first-wait-toggle-enabled' 'ClockSecondsSwitch,SaveButton' $hwnd1 `
                 @('wait-toggle-enabled', "$($hwnd1.ToInt64())", 'ClockSecondsSwitch', '1', 'SaveButton'))
             if ($BeforeSaveMarkerPath) {
@@ -683,10 +707,14 @@ namespace AtriumVerify
             $settingsWaitHandles.Add($sReady2)
             $sArgs2 = "--development --data-dir $(Format-ProcessArg $smokeDataDir) --page clock --require-core-ready --ready-event $sEvent2"
             if ($PipeName) { $sArgs2 += " --pipe-name $(Format-ProcessArg $PipeName)" }
+            $startup.Restart()
             $sProc2 = Start-Process -FilePath $settingsExe -ArgumentList $sArgs2 -WorkingDirectory $temp -PassThru
             $settingsProcs.Add($sProc2)
             Add-JobProcess $job $sProc2
             if (!$sReady2.WaitOne(20000) -or $sProc2.HasExited) { throw 'Atrium.Settings.exe failed second smoke startup.' }
+            $timing = "Package launch to ready (advisory): core $coreMs ms, Settings $settingsMs ms, Settings reopen $($startup.ElapsedMilliseconds) ms."
+            Write-Host $timing
+            if ($env:GITHUB_STEP_SUMMARY) { Add-Content $env:GITHUB_STEP_SUMMARY $timing }
             $hwnd2Text = Invoke-UiaStep 'second-find-window' 'Atrium.Settings.Window' ([IntPtr]::Zero) `
                 @('find-window', "$($sProc2.Id)", 'Atrium.Settings.Window')
             $hwnd2 = [IntPtr]([int64]$hwnd2Text)

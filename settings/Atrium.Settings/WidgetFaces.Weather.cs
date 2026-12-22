@@ -95,7 +95,7 @@ internal static partial class WidgetFaces
 
     private static string Condition(int code) => code switch
     {
-        0 => Loc.T("Clear"),
+        0 => Loc.T("Clear", "weather"),
         1 => Loc.T("Mostly clear"),
         2 => Loc.T("Partly cloudy"),
         3 => Loc.T("Overcast"),

@@ -448,6 +448,18 @@ TEST(IndexCacheTest, UpgradeHelpersReplaceBinaryAndPruneOnlyIncompatibleCaches)
     EXPECT_TRUE(std::filesystem::exists(frecFile));
 }
 
+TEST(VolumeManagerTest, SnapshotWritesRequireBothReplayWorkAndElapsedTime)
+{
+    constexpr ULONGLONG kHour = 60 * 60 * 1000;
+    // A snapshot replacement and occasional file edits must not keep rewriting a large cache overnight.
+    EXPECT_FALSE(ShouldSaveVolumeCache(4, 8 * kHour, false));
+    EXPECT_FALSE(ShouldSaveVolumeCache(1000, 5 * 60 * 1000, false));
+    EXPECT_FALSE(ShouldSaveVolumeCache(1000000, 60 * 1000, false));
+    EXPECT_TRUE(ShouldSaveVolumeCache(50000, kHour, false));
+    EXPECT_TRUE(ShouldSaveVolumeCache(1, 0, true));
+    EXPECT_FALSE(ShouldSaveVolumeCache(0, 8 * kHour, true));
+}
+
 TEST(VolumeManagerTest, ServiceConfigParsesRemovableFlagWithDefaultOn)
 {
     const TempDirGuard tmp(L"svccfg");
@@ -463,6 +475,22 @@ TEST(VolumeManagerTest, ServiceConfigParsesRemovableFlagWithDefaultOn)
 
     WriteTextFile(cfgPath, "index_removable_volumes=off\n");
     EXPECT_FALSE(LoadIndexerServiceConfig(tmp.dir.wstring()).indexRemovableVolumes);
+}
+
+TEST(VolumeManagerTest, KeepsUnchangedMountsAcrossDriveLetterAndPathCasing)
+{
+    const VolumeInfo fixed{L'C', L"C:\\", L"NTFS", 0x1001u, true, true, false};
+    EXPECT_TRUE(SameVolumeIdentity(fixed, fixed));
+    auto next = fixed;
+    next.driveLetter = L'c';
+    next.rootPath = L"c:\\";
+    EXPECT_TRUE(SameVolumeIdentity(fixed, next));
+    EXPECT_TRUE(SameVolumeIdentity(next, fixed));
+    next.serialNumber++;
+    EXPECT_FALSE(SameVolumeIdentity(fixed, next));
+    next = fixed;
+    next.rootPath = L"C:\\Mount\\";
+    EXPECT_FALSE(SameVolumeIdentity(fixed, next));
 }
 
 TEST(VolumeManagerTest, HandlesLateMountQueryRemoveHandleReleaseFailedEjectAndSerialSwap)

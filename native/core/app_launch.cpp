@@ -139,6 +139,12 @@ void OpenSettingsImpl(const wchar_t* page, bool showErrorUi)
         if (result.outcome == LaunchOutcome::Succeeded)
             return;
         Log(L"settings: could not launch %s (outcome=%d, err=%lu)", exe.c_str(), int(result.outcome), result.error);
+        if (showErrorUi && result.outcome == LaunchOutcome::Failed) {
+            std::wstring message = std::wstring(Tr(L"Could not start")) + L"\n" + exe;
+            if (result.error)
+                message += L"\nWin32 " + std::to_wstring(result.error);
+            MessageBoxW(nullptr, message.c_str(), L"Atrium", MB_ICONWARNING);
+        }
         return;
     }
     Log(L"settings: Atrium.Settings.exe not found next to %s", dir.c_str());

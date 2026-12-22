@@ -54,6 +54,10 @@ IconImage FitToSquare(const IconImage& src, int size);
 IconImage CropToSquare(const IconImage& src, int size);
 // Pull-decodes encoded image bytes into a centred square targetSize x targetSize premultiplied BGRA IconImage via WIC.
 bool DecodeWicSquareImage(IWICImagingFactory* wic, std::vector<uint8_t>& bytes, int targetSize, IconImage& out);
+// A picture file (PNG, ICO, JPEG, ...) as a square premultiplied icon: the picture as a whole, turned
+// upright (EXIF), scaled to fit and centred (never cropped), its corners rounded when it is a full-bleed
+// square. "%VAR%" parts of `path` are expanded. False when the file is missing or no decoder reads it.
+bool LoadPictureIcon(const std::wstring& path, int sizePx, IconImage& out);
 // True when `path` is a PE/icon file with at least one embedded icon resource.
 bool HasEmbeddedExeIcon(const std::wstring& path);
 // Extracts the first RT_GROUP_ICON from a verified local .exe purely as read-only PE resource data

@@ -2,6 +2,7 @@
 
 #include "shell/task_model.h"
 #include "shell/app_catalog.h"
+#include "shell/icon_pack.h"
 #include "shell/shell_icon.h"
 #include "shell/task_rules.h"
 
@@ -53,18 +54,46 @@ struct Job {
     std::wstring sig, aumid, pinPath, exePath, relaunchIcon, relaunchName;
     bool webApp = false;
     bool installedWebApp = false;
-    std::vector<HWND> hwnds;
+    std::vector<TaskIconWindow> windows;
     size_t recheck = 0; // web window icon looks so far
+    std::wstring displayName; // the item's shown name, for an icon pack's name match
+    bool builtin = false;     // one of the bar's own entries, not an app
+    IconPackSlot slot = IconPackSlot::Start;
 };
+
+// An icon job for `source`: the identity, the shown name (the icon pack matches on it) and the web
+// window recheck start over.
+Job MakeIconJob(const std::wstring& key, int size, const std::wstring& sig, const TaskIconSource& source, size_t recheck, const std::wstring& displayName)
+{
+    Job job;
+    job.key = key;
+    job.size = size;
+    job.sig = sig;
+    job.aumid = source.aumid;
+    job.pinPath = source.pinPath;
+    job.exePath = source.exePath;
+    job.relaunchIcon = source.relaunchIcon;
+    job.relaunchName = source.relaunchName;
+    job.webApp = source.webApp;
+    job.installedWebApp = source.installedWebApp;
+    job.windows = source.windows;
+    job.recheck = recheck;
+    job.displayName = displayName;
+    return job;
+}
 
 struct IconEntry {
     bool requested = false, loading = false, have = false;
     std::wstring sig;
+    std::wstring displayName;
     ULONGLONG failedAt = 0;
     uint64_t used = 0;
     std::optional<TaskIconSource> lastSource;
     std::wstring pendingSig;
     std::optional<TaskIconSource> pendingSource;
+    std::wstring pendingDisplayName;
+    bool pendingBuiltin = false;
+    IconPackSlot pendingSlot = IconPackSlot::Start;
     IconImage image;
 };
 
@@ -91,11 +120,11 @@ bool TryLoadPinOrCatalogIcon(const std::wstring& targetPath, int sizePx, IconIma
     return PinPathHasUsableIcon(targetPath) && LoadShellImage(targetPath, sizePx, out);
 }
 
-bool TryWindowIcons(const std::vector<HWND>& hwnds, int size, IconImage& out)
+bool TryWindowIcons(const std::vector<TaskIconWindow>& windows, int size, IconImage& out)
 {
-    for (HWND hwnd : hwnds) {
+    for (const auto& window : windows) {
         IconImage raw;
-        if (TaskWindowIcon(hwnd, size, raw)) {
+        if (window.StillOwned() && TaskWindowIcon(window.hwnd, size, raw)) {
             out = ApplySquircleMaskIfFullBleed(FitToSquare(raw, size));
             return true;
         }
@@ -108,7 +137,8 @@ bool TryWindowDiffIcon(const Job& job, const IconImage& exeImg, IconImage& out)
 {
     IconImage rawWin;
     const int minSide = job.webApp ? 16 : 24;
-    if (job.hwnds.empty() || !TaskWindowDirectIcon(job.hwnds[0], job.size, rawWin) || rawWin.width < minSide || rawWin.height < minSide)
+    if (job.windows.empty() || !job.windows.front().StillOwned() || !TaskWindowDirectIcon(job.windows.front().hwnd, job.size, rawWin) ||
+        rawWin.width < minSide || rawWin.height < minSide)
         return false;
     IconImage winImg = ApplySquircleMaskIfFullBleed(FitToSquare(rawWin, job.size));
     if (!ImagesVisuallyDifferent(winImg, exeImg))
@@ -136,7 +166,7 @@ bool LoadIconForJob(const Job& job, IconImage& img, bool& hostOnly)
         return true;
     const std::wstring effectiveAumid = !job.aumid.empty() ? job.aumid : PackagedAumidForExe(job.exePath);
     const bool installedPwa = job.installedWebApp || IsInstalledWebApp(effectiveAumid);
-    const bool siteWindow = !job.hwnds.empty() && ShouldUseSiteWindowLiveIcon(job.webApp, effectiveAumid, job.relaunchIcon, {}, installedPwa);
+    const bool siteWindow = !job.windows.empty() && ShouldUseSiteWindowLiveIcon(job.webApp, effectiveAumid, job.relaunchIcon, {}, installedPwa);
     if (siteWindow) {
         IconImage exeImg;
         if (LoadShellImage(job.exePath, job.size, exeImg) && TryWindowDiffIcon(job, exeImg, img))
@@ -168,7 +198,7 @@ bool LoadIconForJob(const Job& job, IconImage& img, bool& hostOnly)
         return true;
     if (!job.pinPath.empty() && IsExePath(job.pinPath) && HasEmbeddedExeIcon(job.pinPath) && LoadShellImage(job.pinPath, job.size, img))
         return true;
-    if (TryWindowIcons(job.hwnds, job.size, img))
+    if (TryWindowIcons(job.windows, job.size, img))
         return true;
     const std::wstring catalogTarget = AppCatalog::IconTargetFor(effectiveAumid, job.exePath, job.pinPath);
     if (TryLoadPinOrCatalogIcon(catalogTarget, job.size, img))
@@ -180,11 +210,20 @@ bool LoadIconForJob(const Job& job, IconImage& img, bool& hostOnly)
 
 } // namespace
 
+// The worker can be several shell lookups behind the UI thread's window scan (#431).
+bool TaskIconWindow::StillOwned() const
+{
+    DWORD owner = 0;
+    return GetWindowThreadProcessId(hwnd, &owner) && owner == pid;
+}
+
 std::wstring TaskIconSource::Signature() const
 {
     std::wstring sig = aumid + L"|" + pinPath + L"|" + exePath + L"|" + relaunchIcon + (webApp ? L"|web" : L"") + (installedWebApp ? L"|pwa" : L"");
-    if ((pinPath.empty() || webApp) && !hwnds.empty())
-        sig += L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(*std::ranges::min_element(hwnds)));
+    if ((pinPath.empty() || webApp) && !windows.empty()) {
+        const auto& window = *std::ranges::min_element(windows, std::less<HWND>{}, &TaskIconWindow::hwnd);
+        sig += L"|" + std::to_wstring(reinterpret_cast<uintptr_t>(window.hwnd)) + L"|" + std::to_wstring(window.pid);
+    }
     return sig;
 }
 
@@ -206,39 +245,104 @@ public:
     Impl(const Impl&) = delete;
     Impl& operator=(const Impl&) = delete;
 
-    IconImage GetOrRequest(const std::wstring& key, int sizePx, const TaskIconSource& source)
+    IconImage GetOrRequest(const std::wstring& key, int sizePx, const TaskIconSource& source, const std::wstring& displayName)
     {
         const int px = std::clamp(sizePx, 8, 512);
-        const std::wstring sig = source.Signature();
+        // The identity, the shown name and the icon pack decide whether the picture is still current.
+        const std::wstring sourceSignature = source.Signature();
 
         std::unique_lock g(mutex_);
         latestIconSize_[key] = px;
         PruneIcons();
         IconEntry& e = icons_[IconKey{key, px}];
         e.used = ++iconUse_;
+        const std::wstring sig = sourceSignature + L"|" + displayName + L"|pack:" + std::to_wstring(packRevision_);
+        if (e.have && e.lastSource && e.lastSource->exePath != source.exePath) {
+            e.have = false;
+            e.image = {};
+        }
         bool want = !e.requested;
         if (e.loading) {
             if (sig != e.sig) {
                 e.pendingSig = sig;
                 e.pendingSource = source;
+                e.pendingDisplayName = displayName;
+                e.pendingBuiltin = false;
             } else {
                 e.pendingSig.clear();
                 e.pendingSource.reset();
+                e.pendingDisplayName.clear();
+                e.pendingBuiltin = false;
             }
         } else {
             if (e.requested && e.sig != sig)
-                want = true; // identity changed (pinned, relaunched from elsewhere): refresh, keep showing the old one
+                want = true; // identity changed (pinned, relaunched, another pack): refresh
             if (e.requested && !e.have && e.sig == sig && GetTickCount64() - e.failedAt > kRetryFailedIconMs)
                 want = true;
         }
         if (want) {
             e.requested = e.loading = true;
             e.sig = sig;
+            e.displayName = displayName;
             e.lastSource = source;
             e.pendingSig.clear();
             e.pendingSource.reset();
-            jobs_.push_back(Job{false, key, px, sig, source.aumid, source.pinPath, source.exePath, source.relaunchIcon, source.relaunchName, source.webApp,
-                                source.installedWebApp, source.hwnds});
+            e.pendingDisplayName.clear();
+            e.pendingBuiltin = false;
+            jobs_.push_back(MakeIconJob(key, px, sig, source, 0, displayName));
+            cv_.notify_one();
+        }
+        return e.have ? e.image : IconImage{};
+    }
+
+    IconImage GetOrRequestSlot(const std::wstring& key, int sizePx, IconPackSlot slot)
+    {
+        const int px = std::clamp(sizePx, 8, 512);
+        std::unique_lock g(mutex_);
+        builtinKeys_.insert(key);
+        liveIconKeys_.insert(key);
+        latestIconSize_[key] = px;
+        PruneIcons();
+        IconEntry& e = icons_[IconKey{key, px}];
+        e.used = ++iconUse_;
+        const std::wstring sig = L"slot:" + std::to_wstring(static_cast<int>(slot)) + L"|pack:" + std::to_wstring(packRevision_);
+        bool want = !e.requested;
+        if (e.loading) {
+            if (sig != e.sig) {
+                e.pendingSig = sig;
+                e.pendingBuiltin = true;
+                e.pendingSlot = slot;
+                e.pendingSource.reset();
+                e.pendingDisplayName.clear();
+            } else {
+                e.pendingSig.clear();
+                e.pendingBuiltin = false;
+                e.pendingSource.reset();
+                e.pendingDisplayName.clear();
+            }
+        } else {
+            if (e.requested && e.sig != sig)
+                want = true;
+            if (e.requested && !e.have && e.sig == sig && GetTickCount64() - e.failedAt > kRetryFailedIconMs)
+                want = true;
+        }
+        if (want) {
+            e.requested = true;
+            e.loading = true;
+            e.sig = sig;
+            e.lastSource.reset();
+            e.displayName.clear();
+            e.pendingSig.clear();
+            e.pendingSource.reset();
+            e.pendingDisplayName.clear();
+            e.pendingBuiltin = false;
+            Job job;
+            job.builtin = true;
+            job.slot = slot;
+            job.key = key;
+            job.size = px;
+            job.sig = sig;
+            jobs_.push_back(std::move(job));
             cv_.notify_one();
         }
         return e.have ? e.image : IconImage{};
@@ -265,8 +369,19 @@ public:
     {
         std::lock_guard g(mutex_);
         liveIconKeys_ = liveKeys;
+        liveIconKeys_.insert(builtinKeys_.begin(), builtinKeys_.end());
         std::erase_if(latestIconSize_, [&](const auto& entry) { return !liveIconKeys_.contains(entry.first); });
         PruneIcons();
+    }
+
+    void SetIconPack(std::shared_ptr<IconPack> pack)
+    {
+        std::lock_guard g(mutex_);
+        const uint64_t revision = pack ? pack->Revision() : 0;
+        if (packRevision_ == revision)
+            return;
+        pack_ = std::move(pack);
+        packRevision_ = revision; // every entry's signature changes: its next read takes the new pictures
     }
 
     void RetryFailedIcons()
@@ -279,9 +394,7 @@ public:
                     continue;
                 e.failedAt = 0;
                 e.loading = true;
-                jobs_.push_back(Job{false, iconKey.key, iconKey.size, e.sig, e.lastSource->aumid, e.lastSource->pinPath, e.lastSource->exePath,
-                                    e.lastSource->relaunchIcon, e.lastSource->relaunchName, e.lastSource->webApp, e.lastSource->installedWebApp,
-                                    e.lastSource->hwnds});
+                jobs_.push_back(MakeIconJob(iconKey.key, iconKey.size, e.sig, *e.lastSource, 0, e.displayName));
                 woke = true;
             }
         }
@@ -306,7 +419,10 @@ private:
     std::vector<std::pair<ULONGLONG, Job>> later_; // (due, job): web window icons looked at again
     std::unordered_map<IconKey, IconEntry, IconKeyHash> icons_;
     std::unordered_set<std::wstring> liveIconKeys_;
+    std::unordered_set<std::wstring> builtinKeys_;
     std::unordered_map<std::wstring, int> latestIconSize_;
+    std::shared_ptr<IconPack> pack_;
+    uint64_t packRevision_ = 0;
     uint64_t iconUse_ = 0;
     std::vector<std::wstring> readyIcons_;
     std::vector<std::pair<std::wstring, std::wstring>> readyNames_;
@@ -402,23 +518,81 @@ private:
             PostMessageW(ui_, readyMsg_, 0, 0);
     }
 
+    bool LoadPackedIcon(const Job& job, const std::shared_ptr<IconPack>& pack, IconImage& img)
+    {
+        if (!pack)
+            return false;
+        const std::wstring file = job.builtin ? pack->FileForSlot(job.slot) : pack->FileFor({job.aumid, job.exePath, job.pinPath, job.displayName});
+        if (file.empty())
+            return false;
+        img = pack->Image(file, job.size);
+        return !img.Empty();
+    }
+
+    bool QueuePendingIcon(IconEntry& e, const Job& job)
+    {
+        if ((!e.pendingSource.has_value() && !e.pendingBuiltin) || e.pendingSig == e.sig)
+            return false;
+        e.loading = true;
+        e.failedAt = 0;
+        if (e.pendingBuiltin) {
+            const IconPackSlot nextSlot = e.pendingSlot;
+            e.sig = e.pendingSig;
+            e.lastSource.reset();
+            e.displayName.clear();
+            e.pendingSig.clear();
+            e.pendingSource.reset();
+            e.pendingDisplayName.clear();
+            e.pendingBuiltin = false;
+            Job next;
+            next.builtin = true;
+            next.slot = nextSlot;
+            next.key = job.key;
+            next.size = job.size;
+            next.sig = e.sig;
+            jobs_.push_back(std::move(next));
+        } else {
+            TaskIconSource nextSource = std::move(*e.pendingSource);
+            std::wstring nextSig = std::move(e.pendingSig);
+            std::wstring nextDisplayName = std::move(e.pendingDisplayName);
+            e.pendingSource.reset();
+            e.pendingSig.clear();
+            e.pendingDisplayName.clear();
+            e.pendingBuiltin = false;
+            e.sig = std::move(nextSig);
+            e.lastSource = nextSource;
+            e.displayName = std::move(nextDisplayName);
+            jobs_.push_back(MakeIconJob(job.key, job.size, e.sig, nextSource, 0, e.displayName));
+        }
+        return true;
+    }
+
     void RunIconJob(const Job& job)
     {
+        std::shared_ptr<IconPack> pack;
+        {
+            std::lock_guard g(mutex_);
+            pack = pack_;
+        }
         IconImage img;
         LARGE_INTEGER t0{}, t1{}, f{};
         QueryPerformanceCounter(&t0);
         bool hostOnly = false;
-        bool ok = false;
-        if (loader_) {
-            const TaskIconSource src{job.aumid, job.pinPath, job.exePath, job.relaunchIcon, job.relaunchName, job.webApp, job.installedWebApp, job.hwnds};
-            ok = loader_(src, job.size, img, hostOnly);
-        } else {
-            ok = LoadIconForJob(job, img, hostOnly);
+        // The pack's picture first; an unreadable app picture falls back to the app's own icon.
+        bool ok = LoadPackedIcon(job, pack, img);
+        if (!ok && !job.builtin) {
+            if (loader_) {
+                const TaskIconSource src{job.aumid, job.pinPath, job.exePath, job.relaunchIcon, job.relaunchName, job.webApp, job.installedWebApp, job.windows};
+                ok = loader_(src, job.size, img, hostOnly);
+            } else {
+                ok = LoadIconForJob(job, img, hostOnly);
+            }
         }
         QueryPerformanceCounter(&t1);
         QueryPerformanceFrequency(&f);
-        if (!ok) {
-            const unsigned long long hwndVal = job.hwnds.empty() ? 0ULL : static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(job.hwnds.front()));
+        if (!ok && !job.builtin) {
+            const unsigned long long hwndVal =
+                job.windows.empty() ? 0ULL : static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(job.windows.front().hwnd));
             Log(L"tasks: no icon for %s (hwnd=0x%llx exe=%d %.1f ms)", job.key.c_str(), hwndVal, !job.exePath.empty() ? 1 : 0,
                 static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart));
         }
@@ -438,26 +612,21 @@ private:
             if (e.sig != job.sig)
                 return;
             e.loading = false;
-            if (ok) {
+            if (ok && !e.pendingSource) {
                 changed = !e.have || (e.image.pixels != img.pixels && e.image.Bytes() != img.Bytes());
                 e.image = std::move(img);
                 e.have = true;
             } else {
                 e.failedAt = GetTickCount64();
+                if (job.builtin && e.have) {
+                    e.have = false;
+                    e.image = {};
+                    changed = true;
+                }
             }
             if (changed)
                 readyIcons_.push_back(job.key);
-            if (e.pendingSource.has_value() && e.pendingSig != e.sig) {
-                TaskIconSource nextSource = std::move(*e.pendingSource);
-                std::wstring nextSig = std::move(e.pendingSig);
-                e.pendingSource.reset();
-                e.pendingSig.clear();
-                e.loading = true;
-                e.failedAt = 0;
-                e.sig = std::move(nextSig);
-                e.lastSource = nextSource;
-                jobs_.push_back(Job{false, job.key, job.size, e.sig, nextSource.aumid, nextSource.pinPath, nextSource.exePath, nextSource.relaunchIcon,
-                                    nextSource.relaunchName, nextSource.webApp, nextSource.installedWebApp, nextSource.hwnds});
+            if (QueuePendingIcon(e, job)) {
                 notifyWorker = true;
             } else if (hostOnly && job.recheck < std::size(kWebIconRecheckMs)) {
                 Job again = job;
@@ -477,13 +646,20 @@ TaskIconWorker::TaskIconWorker(HWND ui, UINT readyMsg, IconLoaderFn loader) : im
 
 TaskIconWorker::~TaskIconWorker() = default;
 
-IconImage TaskIconWorker::GetOrRequest(const std::wstring& key, int sizePx, const TaskIconSource& source) { return impl_->GetOrRequest(key, sizePx, source); }
+IconImage TaskIconWorker::GetOrRequest(const std::wstring& key, int sizePx, const TaskIconSource& source, const std::wstring& displayName)
+{
+    return impl_->GetOrRequest(key, sizePx, source, displayName);
+}
+
+IconImage TaskIconWorker::GetOrRequestSlot(const std::wstring& key, int sizePx, IconPackSlot slot) { return impl_->GetOrRequestSlot(key, sizePx, slot); }
 
 void TaskIconWorker::RequestName(const std::wstring& key, const TaskIconSource& source) { impl_->RequestName(key, source); }
 
 void TaskIconWorker::SyncLiveKeys(const std::unordered_set<std::wstring>& liveKeys) { impl_->SyncLiveKeys(liveKeys); }
 
 void TaskIconWorker::RetryFailedIcons() { impl_->RetryFailedIcons(); }
+
+void TaskIconWorker::SetIconPack(std::shared_ptr<IconPack> pack) { impl_->SetIconPack(std::move(pack)); }
 
 void TaskIconWorker::TakeReady(std::vector<std::wstring>& doneIcons, std::vector<std::pair<std::wstring, std::wstring>>& doneNames)
 {

@@ -32,6 +32,8 @@ public:
     std::function<RECT()> barRect;
     std::function<void(int unread)> onUnread;
     std::function<bool(const Notice&)> onActivate; // runs the notice's action
+    std::function<bool(const Notice&)> tryToast; // true if the listener will report completion
+    void FinishActivation(uint64_t id, bool activated);
     std::function<IconImage(const Notice&)> resolveIcon; // resolves the sender's app icon for the card
     // True while another of Atrium's panels is open: new cards wait for it to
     // close instead of overlapping it (checked again until then).

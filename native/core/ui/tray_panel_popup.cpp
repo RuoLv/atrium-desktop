@@ -4,6 +4,7 @@
 #include "log.h"
 #include "shell/keyboard_hook.h"
 #include "shell/process_integrity.h"
+#include "shell/shell_taskbar.h"
 #include "shell/tray_click.h"
 
 #include <shlwapi.h>
@@ -50,7 +51,7 @@ constexpr int kMaxMenuMoves = 8;      // and moved back at most this often (an a
 
 struct MenuFollow {
     HWINEVENTHOOK hook = nullptr;
-    POINT at{}, placed{};
+    POINT at{};
     std::wstring exe;
     UINT_PTR timer = 0;
     DWORD pid = 0, clickInput = 0;
@@ -66,6 +67,7 @@ void StopFollow()
     if (g_follow.timer)
         KillTimer(nullptr, g_follow.timer);
     g_follow.hook = nullptr, g_follow.menu = nullptr, g_follow.timer = 0, g_follow.pid = 0;
+    g_follow.moves = 0;
 }
 
 void CALLBACK FollowExpired(HWND, UINT, UINT_PTR timer, DWORD)
@@ -74,18 +76,11 @@ void CALLBACK FollowExpired(HWND, UINT, UINT_PTR timer, DWORD)
         StopFollow();
 }
 
-POINT MenuPlace(POINT at, int w, int h)
-{
-    MONITORINFO mi{sizeof(mi)};
-    GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mi);
-    return tray::PlaceMenu(at, w, h, mi.rcWork);
-}
-
 bool FollowStillValid()
 {
     if (GetTickCount64() > g_follow.until)
         return StopFollow(), false;
-    // Once a menu has been moved, it is followed until it closes: pointing at it or using its
+    // Once a menu has been identified, it is followed until it closes: pointing at it or using its
     // keys is expected, and some apps (Qt's WPS sync assistant, #142) move it back on hover.
     if (g_follow.menu)
         return IsWindow(g_follow.menu) && IsWindowVisible(g_follow.menu) ? true : (StopFollow(), false);
@@ -129,20 +124,7 @@ bool FollowProcessAllowed(DWORD pid, std::wstring& path)
     return g_follow.menu || g_follow.pid == 0 || pid == g_follow.pid;
 }
 
-void AdjustMovedMenu(HWND hwnd)
-{
-    RECT r{};
-    if (hwnd != g_follow.menu || !IsWindowVisible(hwnd) || !GetWindowRect(hwnd, &r))
-        return;
-    if ((std::abs(r.left - g_follow.placed.x) > 2 || std::abs(r.top - g_follow.placed.y) > 2) && g_follow.moves < kMaxMenuMoves) {
-        const POINT p = MenuPlace(g_follow.at, r.right - r.left, r.bottom - r.top);
-        g_follow.placed = p, ++g_follow.moves;
-        SetWindowPos(hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        Log(L"tray: the menu went to %ld,%ld again: back to %ld,%ld", r.left, r.top, p.x, p.y);
-    }
-}
-
-void PlaceInitialFollowedMenu(HWND hwnd, DWORD pid, const wchar_t* name, const wchar_t* cls, bool nativeMenu)
+void PlaceFollowedMenu(HWND hwnd, DWORD pid, const wchar_t* name, const wchar_t* cls, bool nativeMenu)
 {
     RECT r{};
     if (GetAncestor(hwnd, GA_ROOT) != hwnd || !IsWindowVisible(hwnd) || !GetWindowRect(hwnd, &r))
@@ -152,18 +134,26 @@ void PlaceInitialFollowedMenu(HWND hwnd, DWORD pid, const wchar_t* name, const w
     GetMonitorInfoW(MonitorFromPoint(g_follow.at, MONITOR_DEFAULTTONEAREST), &mi);
     if (w < 40 || h < 20 || w > (mi.rcWork.right - mi.rcWork.left) * 3 / 5 || h > (mi.rcWork.bottom - mi.rcWork.top) * 19 / 20)
         return;
-    if (!tray::ShouldMoveFollowedMenu(r, g_follow.at, mi.rcMonitor, mi.rcWork, nativeMenu)) {
-        StopFollow();
+    // Some apps finish sizing or positioning after SHOW. Keep the same popup
+    // for the original discovery period even when its first rectangle fits.
+    g_follow.menu = hwnd;
+    g_follow.pid = pid;
+    if (!tray::ShouldMoveFollowedMenu(r, g_follow.at, mi.rcMonitor, mi.rcWork, nativeMenu))
         return;
-    }
-    const POINT p = MenuPlace(g_follow.at, w, h);
-    if (!SetWindowPos(hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+    const POINT p = tray::PlaceMenu(g_follow.at, w, h, mi.rcWork);
+    if (!SetWindowPos(hwnd, nullptr, p.x, p.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)) {
         Log(L"tray: %s's menu (%s) at %ld,%ld could not be moved (%lu)", name, cls, r.left, r.top, GetLastError());
         StopFollow();
         return;
     }
     Log(L"tray: %s's menu (%s) moved from %ld,%ld to %ld,%ld", name, cls, r.left, r.top, p.x, p.y);
-    g_follow.menu = hwnd, g_follow.pid = pid, g_follow.placed = p, g_follow.moves = 0, g_follow.until = GetTickCount64() + kMenuFollowMs;
+    if (++g_follow.moves >= kMaxMenuMoves) {
+        StopFollow();
+        return;
+    }
+    if (g_follow.moves > 1)
+        return;
+    g_follow.until = GetTickCount64() + kMenuFollowMs;
     if (g_follow.timer)
         KillTimer(nullptr, g_follow.timer);
     g_follow.timer = SetTimer(nullptr, 0, kMenuFollowMs, FollowExpired);
@@ -190,15 +180,20 @@ void CALLBACK MenuShown(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LO
     if (!GetClassNameW(hwnd, cls, 64))
         return;
     const bool nativeMenu = wcscmp(cls, L"#32768") == 0;
-    if (!nativeMenu && !IsCustomMenuStyle(hwnd, cls))
+    // Explorer also owns the taskbar, overflow and shell flyouts. Only follow
+    // a native popup menu from the tray process (e.g. Safely Remove Hardware).
+    if (!nativeMenu && (tray::IsShellExplorerExe(g_follow.exe) || !IsCustomMenuStyle(hwnd, cls)))
         return;
-    g_follow.menu ? AdjustMovedMenu(hwnd) : PlaceInitialFollowedMenu(hwnd, pid, PathFindFileNameW(path.c_str()), cls, nativeMenu);
+    PlaceFollowedMenu(hwnd, pid, PathFindFileNameW(path.c_str()), cls, nativeMenu);
 }
 
 void FollowMenu(POINT at, const std::wstring& exe, DWORD preferredPid)
 {
     StopFollow();
-    if (exe.empty() || _wcsicmp(PathFindFileNameW(exe.c_str()), L"explorer.exe") == 0)
+    if (exe.empty())
+        return;
+    // Hosted icons can have a synthetic shell session. Bind to Explorer's live taskbar.
+    if (tray::IsShellExplorerExe(exe) && !GetWindowThreadProcessId(ShellTaskbar(), &preferredPid))
         return;
     LASTINPUTINFO input{sizeof(input)};
     if (!GetLastInputInfo(&input))
@@ -287,7 +282,7 @@ bool TrayPanel::MatchesIconProcess(DWORD pid, const TrayIcon& icon)
     return pid != 0 && pid != GetCurrentProcessId() && ((icon.pid && pid == icon.pid) || MatchProcessExe(pid, icon.exe) == ProcessMatch::Match);
 }
 
-void TrayPanel::YieldTopmostForPointerFallback()
+void TrayPanel::YieldTopmostForMenu()
 {
     if (!surface_.Visible())
         return;
@@ -306,6 +301,7 @@ void TrayPanel::RestoreTopmostIfYielded()
 void TrayPanel::StartMenuSession(const TrayIcon& icon)
 {
     EndPopupSession();
+    YieldTopmostForMenu(); // Let non-topmost owner-drawn menus appear above the panel.
     sessionMode_ = SessionMode::Menu, menuObserved_ = false, menuSessionAt_ = GetTickCount64();
     menuPid_ = icon.pid ? icon.pid : tray::RecordPid(icon.recordId);
     menuExe_ = icon.exe, hoverPopupHwnd_ = nullptr;

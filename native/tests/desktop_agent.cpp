@@ -589,6 +589,8 @@ TEST(DesktopAgentTest, NoReplaySyncBarsAndAckState)
     uncertainIcon.tip = L"AtriumTestShouldNotFallback";
     const DWORD beforeSynth = TrayModel::LastSyntheticInput();
     model.Click(uncertainIcon, false, RECT{0, 0, 20, 20});
+    ASSERT_TRUE(WaitUntil([&] { return uncertainCount.load() > 0; }));
+    model.SetDesktopAgent(nullptr); // Wait for dispatch to handle the uncertain reply.
     EXPECT_TRUE(uncertainCount.load() == 1 && TrayModel::LastSyntheticInput() == beforeSynth)
         << "ClickHosted with Unknown status does not fall back to Explorer";
 

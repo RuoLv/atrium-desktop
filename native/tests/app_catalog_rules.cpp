@@ -303,4 +303,55 @@ TEST(AppCatalogRulesTest, StartLayoutCacheRoundTripAndValidation)
         atrium::SerializeStartLayoutCache(false, stamp10, L"<LayoutModificationTemplate>A & B</LayoutModificationTemplate>"), false, stamp10, parsed));
 }
 
+TEST(AppCatalogRulesTest, CatalogFileLocationCandidateAndCustomTileDisposition)
+{
+    using namespace atrium;
+    const CatalogApp desktop{L"Tool", L"C:\\Start\\Tool.lnk", L"", L"C:\\Tools\\tool.exe", L""};
+    EXPECT_EQ(CatalogFileLocationCandidate(desktop), L"C:\\Tools\\tool.exe") << "prefers filesystem target over shortcut id";
+
+    const CatalogApp shortcutOnly{L"Tool", L"C:\\Start\\Tool.lnk", L"", L"", L""};
+    EXPECT_EQ(CatalogFileLocationCandidate(shortcutOnly), L"C:\\Start\\Tool.lnk") << "falls back to filesystem id when target is empty";
+
+    const CatalogApp uncApp{L"Share Tool", L"\\\\nas\\apps\\tool.lnk", L"", L"\\\\nas\\apps\\tool.exe", L""};
+    EXPECT_EQ(CatalogFileLocationCandidate(uncApp), L"\\\\nas\\apps\\tool.exe") << "recognises UNC target without filesystem I/O";
+
+    const CatalogApp packaged{L"Notepad", L"Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", L"", L"", L""};
+    EXPECT_TRUE(CatalogFileLocationCandidate(packaged).empty()) << "packaged AUMID has no file location";
+
+    CatalogApp controlPanel{L"Sound", L"::{26EE0668-A00A-44D7-9371-BEB064C98683}", L"", L"shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}", L""};
+    controlPanel.searchOnly = true;
+    EXPECT_TRUE(CatalogFileLocationCandidate(controlPanel).empty()) << "Control Panel shell: target has no file location";
+
+    CatalogApp place{L"Downloads", L"shell:Downloads", L"", L"shell:Downloads", L""};
+    place.searchOnly = true;
+    EXPECT_TRUE(CatalogFileLocationCandidate(place).empty()) << "Windows shell: place has no file location";
+
+    CatalogApp setting{L"Display", L"system-setting:display", L"", L"ms-settings:display", L""};
+    setting.searchOnly = true;
+    EXPECT_TRUE(CatalogFileLocationCandidate(setting).empty()) << "ms-settings: URI has no file location";
+
+    CatalogApp adminTool{L"Registry Editor", L"C:\\Windows\\regedit.exe", L"", L"C:\\Windows\\regedit.exe", L""};
+    adminTool.searchOnly = true;
+    EXPECT_EQ(CatalogFileLocationCandidate(adminTool), L"C:\\Windows\\regedit.exe") << "system tool executable keeps file location";
+
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"Missing.App!Id", false, false, std::nullopt), CustomTileDisposition::Keep)
+        << "unloaded catalog keeps custom tiles until ready";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"C:\\Tools\\app.exe", false, false, std::nullopt), CustomTileDisposition::Keep)
+        << "unloaded catalog skips probing local paths";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", true, false, std::nullopt), CustomTileDisposition::Keep)
+        << "shell namespace CLSID stays without probing";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"Missing.App!Id", true, false, std::nullopt), CustomTileDisposition::Drop)
+        << "missing AUMID drops once catalog is loaded";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"\\\\nas\\share\\app.exe", true, true, std::nullopt), CustomTileDisposition::Keep)
+        << "remote UNC custom tile stays without probing";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"Z:\\share\\app.exe", true, true, std::nullopt), CustomTileDisposition::Keep)
+        << "remote mapped drive custom tile stays without probing";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"D:\\portable\\app.exe", true, false, std::nullopt), CustomTileDisposition::ProbeLocal)
+        << "uncached local custom tile queues async probe";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"D:\\portable\\app.exe", true, false, true), CustomTileDisposition::Keep)
+        << "confirmed existing local custom tile stays";
+    EXPECT_EQ(ClassifyUnresolvedCustomTile(L"D:\\portable\\app.exe", true, false, false), CustomTileDisposition::Drop)
+        << "confirmed missing local custom tile drops";
+}
+
 } // namespace

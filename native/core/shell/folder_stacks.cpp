@@ -4,6 +4,7 @@
 #include "shell/folder_stacks.h"
 
 #include "shell/jump_list.h"
+#include "shell/recent_files.h"
 #include "shell/shell_icon.h"
 #include "shell/shell_launch.h"
 #include "shell/shell_taskbar.h"
@@ -306,7 +307,8 @@ void OpenFile(const std::wstring& path)
     req.kind = LaunchTargetKind::Document;
     req.privilege = LaunchPrivilege::ShellDefault;
     req.noAsync = !IsRemotePath(path);
-    ShellLaunch(req);
+    if (ShellLaunch(req).outcome == LaunchOutcome::Succeeded)
+        recent::Add(path);
 }
 
 } // namespace

@@ -1,13 +1,6 @@
-// winsock2.h before windows.h: iphlpapi.h is written against it. ws2ipdef.h is what makes
-// iphlpapi.h pull in netioapi.h, which is where GetIfTable2 and MIB_IF_ROW2 actually live: without
-// it the include is silently a no-op and every type below is unknown.
-#include <winsock2.h>
-#include <windows.h>
-#include <ws2ipdef.h>
-#include <iphlpapi.h>
-
 #include "shell/network_monitor.h"
 
+#include <memory>
 #include <utility>
 
 namespace atrium {
@@ -81,24 +74,34 @@ template<typename TrafficMap> void ComputeRates(const MIB_IF_ROW2& pick, const T
 
 } // namespace
 
-void NetworkMonitor::Sample()
+void NetworkMonitor::Sample(NetworkMonitor* peer)
 {
     if (!active_)
         return;
     PMIB_IF_TABLE2 table = nullptr;
     if (GetIfTable2(&table) != NO_ERROR || !table)
         return;
-    const ULONGLONG now = GetTickCount64();
+    const std::unique_ptr<MIB_IF_TABLE2, decltype(&FreeMibTable)> reading(table, FreeMibTable);
+    const auto now = GetTickCount64();
+    Observe(*reading, now);
+    if (peer)
+        peer->Observe(*reading, now);
+}
+
+void NetworkMonitor::Observe(const MIB_IF_TABLE2& table, uint64_t now)
+{
+    if (!active_)
+        return;
     const bool fresh = lastMs_ == 0 || now <= lastMs_ || now - lastMs_ > kGapMs;
     const double dt = fresh ? 0.0 : double(now - lastMs_) / 1000.0;
     // The counters of the reading before this one: the deltas are taken from them, and the ones of
     // an interface that has just appeared are unknown, so its first second reads as nothing.
     std::unordered_map<uint64_t, Traffic> before = std::move(last_);
     last_.clear();
-    if (!fresh)
-        last_.reserve(table->NumEntries);
+    if (!before.empty())
+        last_.reserve(before.size());
 
-    if (const MIB_IF_ROW2* pick = PickInterface(*table, luid_, before, last_)) {
+    if (const MIB_IF_ROW2* pick = PickInterface(table, luid_, before, last_)) {
         linked_ = true;
         luid_ = pick->InterfaceLuid.Value;
         name_ = pick->Alias[0] ? pick->Alias : pick->Description;
@@ -114,7 +117,6 @@ void NetworkMonitor::Sample()
     if (fresh) // a link that is new to the widget, or a silence: the graph starts over
         history_.clear();
     lastMs_ = now;
-    FreeMibTable(table);
 }
 
 } // namespace atrium

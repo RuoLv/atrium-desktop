@@ -11,6 +11,7 @@
 #pragma once
 
 #include "notice.h"
+#include "shell/toast_activation.h"
 
 #include <windows.h>
 
@@ -21,6 +22,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -111,11 +113,12 @@ std::vector<Notice> DiffGoneToasts(const std::map<uint32_t, SeenToast>& seen, co
 class NotificationListener {
 public:
     // Posts `msg` to `notify` with a heap-allocated Notice* in lParam (the receiver deletes it).
-    NotificationListener(HWND notify, UINT msg, UINT accessMsg = 0);
+    NotificationListener(HWND notify, UINT msg, UINT accessMsg, UINT activatedMsg);
     ~NotificationListener();
     NotificationListener(const NotificationListener&) = delete;
     NotificationListener& operator=(const NotificationListener&) = delete;
     void SetAlways(bool on) { always_.store(on, std::memory_order_relaxed); }
+    bool Activate(const Notice& notice);
     bool AccessAllowed() const { return accessAllowed_.load(std::memory_order_acquire); }
 
 private:
@@ -123,6 +126,9 @@ private:
     HWND notify_;
     UINT msg_;
     UINT accessMsg_;
+    UINT activatedMsg_;
+    std::mutex clicksMutex_;
+    std::vector<ToastClick> clicks_;
     std::atomic<bool> accessAllowed_{false};
     std::atomic<bool> stop_{false};
     std::atomic<bool> always_{false};

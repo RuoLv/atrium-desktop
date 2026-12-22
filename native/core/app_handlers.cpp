@@ -488,11 +488,24 @@ void HandleCatalogMessage(bool listChanged)
         g_app.extras->OnCatalogChanged(listChanged);
 }
 
+void SyncTrayRunningApps()
+{
+    if (!g_app.tasks || !g_app.tray)
+        return;
+    std::vector<TaskTrayApp> apps;
+    for (const TrayIcon& icon : g_app.tray->Icons()) {
+        if (!icon.trustedIdentity || (icon.exe.empty() && icon.packageFamily.empty()) || tray::IsShellExplorerExe(icon.exe))
+            continue;
+        apps.push_back({icon.exe, icon.packageFamily});
+    }
+    g_app.tasks->SetTrayApps(std::move(apps));
+}
+
 void HandleTrayIconsMessage(HWND h, WPARAM w)
 {
     if (w == 6) {
         if (g_app.trayPanel)
-            g_app.trayPanel->YieldTopmostForPointerFallback();
+            g_app.trayPanel->YieldTopmostForMenu();
         return;
     }
     if (w == 4 || w == 1) {
@@ -526,6 +539,7 @@ void HandleTrayIconsMessage(HWND h, WPARAM w)
     SyncRemoteCompatibility();
     if (g_app.trayPanel)
         g_app.trayPanel->Refresh();
+    SyncTrayRunningApps();
     ForMenuBars([](MenuBar& bar) { bar.TrayChanged(); });
     struct FlashingKey {
         std::wstring hostKey;
@@ -645,14 +659,25 @@ void HandleStatusTimer()
     SyncGamePause(false, true);
 }
 
+void HandleCaptureResumeTimer(HWND h)
+{
+    KillTimer(h, kCaptureResumeTimer);
+    if (g_app.extras)
+        g_app.extras->ReconnectMedia();
+    if (g_app.widgets)
+        g_app.widgets->ReconnectMedia();
+    if (g_app.tray)
+        g_app.tray->Refresh();
+    if (g_app.bar && g_app.displaysReady) {
+        Log(L"core: refreshing capture after resume or unlock");
+        ForBars([](Bar& bar) { bar.RestartCapture(); });
+    }
+}
+
 bool HandleHostTimer(HWND h, WPARAM w)
 {
     if (w == kCaptureResumeTimer) {
-        KillTimer(h, kCaptureResumeTimer);
-        if (g_app.bar && g_app.displaysReady) {
-            Log(L"core: refreshing capture after resume or unlock");
-            ForBars([](Bar& bar) { bar.RestartCapture(); });
-        }
+        HandleCaptureResumeTimer(h);
         return true;
     }
     if (w == kReadyTimer)
@@ -878,6 +903,8 @@ void ShellIsReady(const wchar_t* why)
     KillTimer(g_app.host, kShellReadyTimer);
     Log(L"core: Explorer ready (%s) after %llu ms; tray host and taskbar take over", why, GetTickCount64() - g_app.shellWaitAt);
     ApplyShellSettings(g_app.displaySettings);
+    if (g_app.displaySettings.bar && g_app.displaySettings.hideTaskbar)
+        SyncDisplayBars(g_app.displaySettings, true);
 }
 
 void HandleTaskbarCreated()
@@ -917,6 +944,10 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
         return true;
     case WM_WIN_KEY: HandleWinKeyMessage(w); return true;
     case WM_NOTICE: HandleNoticeMessage(l); return true;
+    case WM_TOAST_ACTIVATED:
+        if (g_app.notes)
+            g_app.notes->FinishActivation(w, l != 0);
+        return true;
     case WM_BADGES: HandleBadgesMessage(); return true;
     case WM_CATALOG: HandleCatalogMessage(w == 0); return true;
     case WM_VOLUME:
@@ -928,6 +959,7 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
     case WM_ATRIUM_ADD_WIDGET: result = HandleAddWidgetMessage(w, l); return true;
     case WM_ATRIUM_PICK_APPS: PickAppsForSettings(uint64_t(w), PickPurpose(l)); return true;
     case WM_ATRIUM_SETTINGS: ApplySettings(g_app.server->Current()); return true;
+    case WM_ICON_PACK_READY: HandleIconPackReadyMessage(); return true;
     case WM_ATRIUM_SERVER_READY: TrySignalReadyEvent(h); return true;
     case WM_ATRIUM_AGENT_DRAG_OVER: HandleAgentDragOverMessage(w); return true;
     case WM_ATRIUM_AGENT_DRAG_LEAVE: HandleAgentDragLeaveMessage(); return true;

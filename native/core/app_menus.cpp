@@ -8,12 +8,14 @@
 #include "posted.h"
 #include "settings.h"
 #include "settings_server.h"
+#include "shell/app_catalog_rules.h"
 #include "shell/folder_stacks.h"
 #include "shell/jump_list.h"
 #include "shell/quick_links.h"
 #include "shell/shell_icon.h"
 #include "shell/shell_launch.h"
 #include "shell/shell_verbs.h"
+#include "shell/task_split.h"
 #include "ui/stage_host.h"
 #include "win32_path.h"
 
@@ -184,7 +186,7 @@ struct AppCommandContext {
 void ExecuteAppMenuCommand(const AppCommandContext& ctx, int cmd)
 {
     switch (cmd) {
-    case CmdNewWindow: ctx.target.launch(); break;
+    case CmdNewWindow: (ctx.target.windows.empty() || !ctx.target.launchNew ? ctx.target.launch : ctx.target.launchNew)(); break;
     case CmdStageAdd:
         if (ctx.env.stage && ctx.env.stage->Enabled())
             ctx.env.stage->OpenInCurrentGroup(ctx.target.key, ctx.target.launch, ctx.env.activeBar().Monitor());
@@ -390,7 +392,8 @@ std::vector<MenuEntry> BuildAppMenuEntries(const AppMenuEnv& env, const AppMenuT
 {
     outListed.clear();
     std::vector<MenuEntry> entries = {{target.name, 0, false, false, true}, {L"", 0}};
-    entries.push_back({target.windows.empty() || !target.multipleWindows ? Tr(L"Open") : Tr(L"Open New Window"), CmdNewWindow});
+    // Chosen from the menu, another window is meant: it opens even where a click would bring the app forward.
+    entries.push_back({target.windows.empty() ? Tr(L"Open") : Tr(L"Open New Window"), CmdNewWindow});
     if (env.stage && !env.stage->Excluded(target.key))
         entries.push_back({Tr(L"Open / Add to Current Group"), CmdStageAdd});
     AppendJumpEntries(sections, entries, outListed);
@@ -414,11 +417,13 @@ std::vector<MenuEntry> BuildAppMenuEntries(const AppMenuEnv& env, const AppMenuT
 
 AppMenuTarget MenuTargetOf(TaskModel& tasks, const TaskItem& item)
 {
-    AppMenuTarget t{item.key, item.name, item.pinned, item.multipleWindows, tasks.CanTerminate(item.key), item.pinIndex, item.windows};
-    t.pin = tasks.PinFor(item.key);
-    t.pinTarget = tasks.PinTarget(item.key);
-    t.location = tasks.FileLocation(item.key);
-    t.launch = [&tasks, key = item.key] { tasks.Launch(key); };
+    const std::wstring key = AppKeyOf(item.key); // a window's own icon: its app, with that one window
+    AppMenuTarget t{key, item.name, item.pinned, item.multipleWindows, tasks.CanTerminate(key), item.pinIndex, item.windows};
+    t.pin = tasks.PinFor(key);
+    t.pinTarget = tasks.PinTarget(key);
+    t.location = tasks.FileLocation(key);
+    t.launch = [&tasks, key] { tasks.Launch(key); };
+    t.launchNew = [&tasks, key] { tasks.Launch(key, true); };
     return t;
 }
 
@@ -482,6 +487,31 @@ bool UnpinMatchingPin(std::vector<PinnedApp>& pins, int pinIndex, const std::opt
     return false;
 }
 
+namespace {
+
+void QuitFromMenu(HWND host)
+{
+    // Let the connected settings window finish its normal save/discard/cancel flow.
+    // It sends "quit" over its pipe after confirmation. Core restarts bypass this path.
+    bool delegated = false;
+    EnumWindows(
+        [](HWND hwnd, LPARAM data) -> BOOL {
+            if (!GetPropW(hwnd, L"Atrium.Settings.Window"))
+                return TRUE;
+            constexpr UINT kQuitFromMenu = WM_APP + 33; // App.QuitFromMenuMessage
+            DWORD_PTR accepted = 0;
+            if (!SendMessageTimeoutW(hwnd, kQuitFromMenu, GetCurrentProcessId(), 0, SMTO_ABORTIFHUNG, 500, &accepted) || !accepted)
+                return TRUE;
+            *reinterpret_cast<bool*>(data) = true;
+            return FALSE;
+        },
+        reinterpret_cast<LPARAM>(&delegated));
+    if (!delegated)
+        PostMessageW(host, WM_CLOSE, 0, 0);
+}
+
+} // namespace
+
 void ShowBarContextMenu(const AppMenuEnv& env, POINT pt)
 {
     const bool widgetsOn = env.widgetsOn();
@@ -518,7 +548,7 @@ void ShowBarContextMenu(const AppMenuEnv& env, POINT pt)
         case CmdDesktop: SendWinShortcut('D'); break;
         case CmdStage: env.setStage(!(env.stageOn ? env.stageOn() : (env.stage && env.stage->Enabled()))); break;
         case CmdTaskManager: LaunchShellAsync(L"open", L"taskmgr.exe"); break;
-        case CmdExit: DestroyWindow(env.host); break;
+        case CmdExit: QuitFromMenu(env.host); break;
         default: break;
         }
     });
@@ -612,7 +642,7 @@ void ShowCatalogAppMenu(const AppMenuEnv& env, const CatalogApp& app, POINT pt, 
     t.pin = AppCatalog::PinFor(app);
     if (app.id.find(L'\\') != std::wstring::npos)
         t.pinTarget = app.id;
-    t.location = AppCatalog::FileLocation(app);
+    t.location = CatalogFileLocationCandidate(app);
     t.launch = [app] { AppCatalog::Launch(app); };
     if (env.server)
         if (const auto& pins = env.server->Current().pins)
@@ -634,13 +664,13 @@ void ShowOverflowAppsMenu(const AppMenuEnv& env, const std::vector<std::wstring>
         std::wstring name = it != items.end() ? it->name : keys[i];
         if (it != items.end() && !it->windows.empty())
             name += it->windows.size() > 1 ? L"  \u00B7 " + std::to_wstring(it->windows.size()) : L"  \u00B7";
-        entries.push_back({name, int(1000 + i), false, false, false, env.tasks->Icon(keys[i], px)});
+        entries.push_back({name, int(1000 + i), false, false, false, env.tasks->Icon(AppKeyOf(keys[i]), px)});
     }
     env.menu->Open(
         std::move(entries), PopupAnchor(env.activeBar().BarRect(), anchor), BarMenuPlace(env.activeBar(), true),
         [env, keys](int cmd) {
             if (cmd >= 1000 && cmd < 1000 + int(keys.size()))
-                env.tasks->Activate(keys[size_t(cmd - 1000)], env.activeBar().TaskMonitor());
+                env.activeBar().onActivate(keys[size_t(cmd - 1000)]);
         },
         [] { overflowClosedAt = GetTickCount64(); });
 }
@@ -658,7 +688,7 @@ void ReorderBarTask(const AppMenuEnv& env, const std::wstring& key, int to)
     const int pinnedLeft = int(std::count_if(items.begin(), items.end(), [](const TaskItem& t) { return t.pinned; }));
     const int runningBeforeCount = [&] {
         const int clampedTo = std::max(to, pinnedLeft);
-        const std::wstring before = clampedTo < int(items.size()) ? items[size_t(clampedTo)].key : L"";
+        const std::wstring before = clampedTo < int(items.size()) ? AppKeyOf(items[size_t(clampedTo)].key) : L"";
         int running = 0;
         if (env.tasks) {
             for (const TaskItem& item : env.tasks->Snapshot()) {

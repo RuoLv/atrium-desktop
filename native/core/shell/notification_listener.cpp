@@ -78,6 +78,8 @@ Notice ToNotice(const wun::UserNotification& un)
     }
     if (!n.appId.empty())
         n.action = L"app:" + n.appId;
+    if (SupportsToastActivation(n.appId))
+        n.toastCreated = un.CreationTime().time_since_epoch().count();
     const bool isAutoPlay = FoldCase(n.appId).find(L"autoplay") != std::wstring::npos;
     try {
         if (auto binding = FindBinding(un.Notification().Visual())) {
@@ -334,14 +336,13 @@ private:
 class ListenerRunner {
 public:
     ListenerRunner(wunm::UserNotificationListener listener, HWND notify, UINT msg, UINT accessMsg, HANDLE wake, std::atomic<bool>& accessAllowed,
-                   const std::atomic<bool>& stop, const std::atomic<bool>& always)
+                   const std::atomic<bool>& always)
         : listener_(std::move(listener)),
           notify_(notify),
           msg_(msg),
           accessMsg_(accessMsg),
           wake_(wake),
           accessAllowed_(accessAllowed),
-          stop_(stop),
           always_(always),
           access_(listener_.GetAccessStatus())
     {
@@ -359,13 +360,8 @@ public:
         }
     }
 
-    void Run()
-    {
-        while (!stop_)
-            Step();
-    }
+    bool Activate(const ToastClick& click) const { return access_ == wunm::UserNotificationListenerAccessStatus::Allowed && ActivateToast(dbPath_, click); }
 
-private:
     void Step()
     {
         const ULONGLONG nowTick = GetTickCount64();
@@ -400,6 +396,7 @@ private:
         WaitStep(waitMs);
     }
 
+private:
     void CheckShmHeader(ULONGLONG nowTick)
     {
         if (!watcher_.Active() || first_ || pendingPollAt_ != 0 || shmPath_.empty())
@@ -555,7 +552,6 @@ private:
     UINT accessMsg_;
     HANDLE wake_;
     std::atomic<bool>& accessAllowed_;
-    const std::atomic<bool>& stop_;
     const std::atomic<bool>& always_;
     wunm::UserNotificationListenerAccessStatus access_;
     WpnDirWatcher watcher_;
@@ -578,26 +574,59 @@ private:
     ULONGLONG lastWatchRetryAt_ = lastAccessCheckAt_;
 };
 
-} // namespace
+struct CloseWpnDb {
+    void operator()(sqlite3* db) const { sqlite3_close_v2(db); }
+};
 
-std::optional<WpnToastSignature> ReadWpnToastSignature(const std::wstring& dbPath)
+std::unique_ptr<sqlite3, CloseWpnDb> OpenWpnDatabase(const std::wstring& dbPath)
 {
     if (dbPath.empty())
-        return std::nullopt;
+        return {};
     const int needed = WideCharToMultiByte(CP_UTF8, 0, dbPath.data(), int(dbPath.size()), nullptr, 0, nullptr, nullptr);
     if (needed <= 0)
-        return std::nullopt;
+        return {};
     std::string utf8(size_t(needed), '\0');
     if (WideCharToMultiByte(CP_UTF8, 0, dbPath.data(), int(dbPath.size()), utf8.data(), needed, nullptr, nullptr) <= 0)
-        return std::nullopt;
+        return {};
 
     sqlite3* rawDb = nullptr;
     const int openRc = sqlite3_open_v2(utf8.c_str(), &rawDb, SQLITE_OPEN_READONLY, nullptr);
-    const std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> db(rawDb, &sqlite3_close_v2);
+    std::unique_ptr<sqlite3, CloseWpnDb> db(rawDb);
     if (openRc != SQLITE_OK || !db)
-        return std::nullopt;
+        return {};
     sqlite3_busy_timeout(db.get(), 20);
     if (sqlite3_exec(db.get(), "PRAGMA query_only=ON;", nullptr, nullptr, nullptr) != SQLITE_OK)
+        return {};
+    return db;
+}
+
+} // namespace
+
+std::wstring ReadWpnToastXml(const std::wstring& dbPath, const ToastClick& click)
+{
+    const auto db = OpenWpnDatabase(dbPath);
+    if (!db)
+        return {};
+    // UserNotification.Id is Notification.Id, not the row's [Order]. IDs can be reused.
+    constexpr const char* kSql = "SELECT CAST(n.Payload AS TEXT) FROM Notification n JOIN NotificationHandler h ON n.HandlerId=h.RecordId "
+                                 "WHERE n.Id=? AND n.ArrivalTime=? AND h.PrimaryId=? AND n.Type LIKE 'toast%'";
+    sqlite3_stmt* raw = nullptr;
+    if (sqlite3_prepare_v2(db.get(), kSql, -1, &raw, nullptr) != SQLITE_OK)
+        return {};
+    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt(raw, &sqlite3_finalize);
+    sqlite3_bind_int64(raw, 1, click.externalId);
+    sqlite3_bind_int64(raw, 2, click.created);
+    sqlite3_bind_text16(raw, 3, click.appId.c_str(), -1, SQLITE_STATIC);
+    if (sqlite3_step(raw) != SQLITE_ROW)
+        return {};
+    const auto* text = static_cast<const wchar_t*>(sqlite3_column_text16(raw, 0));
+    return text ? std::wstring(text) : std::wstring{};
+}
+
+std::optional<WpnToastSignature> ReadWpnToastSignature(const std::wstring& dbPath)
+{
+    const auto db = OpenWpnDatabase(dbPath);
+    if (!db)
         return std::nullopt;
 
     sqlite3_stmt* rawStmt = nullptr;
@@ -667,11 +696,12 @@ std::vector<Notice> DiffGoneToasts(const std::map<uint32_t, SeenToast>& seen, co
     return out;
 }
 
-NotificationListener::NotificationListener(HWND notify, UINT msg, UINT accessMsg)
+NotificationListener::NotificationListener(HWND notify, UINT msg, UINT accessMsg, UINT activatedMsg)
     : notify_(notify),
       msg_(msg),
       accessMsg_(accessMsg),
-      wake_(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+      activatedMsg_(activatedMsg),
+      wake_(CreateEventW(nullptr, FALSE, FALSE, nullptr))
 {
     thread_ = std::thread([this] { Run(); });
 }
@@ -684,12 +714,35 @@ NotificationListener::~NotificationListener()
     CloseHandle(wake_);
 }
 
+bool NotificationListener::Activate(const Notice& n)
+{
+    if (!n.toastCreated || !n.externalId || n.source != L"windows" || !AccessAllowed())
+        return false;
+    {
+        std::lock_guard lock(clicksMutex_);
+        clicks_.push_back({n.id, n.externalId, n.toastCreated, n.appId});
+    }
+    SetEvent(wake_);
+    return true;
+}
+
 void NotificationListener::Run()
 {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     try {
-        ListenerRunner(wunm::UserNotificationListener::Current(), notify_, msg_, accessMsg_, wake_, accessAllowed_, stop_, always_).Run();
+        ListenerRunner runner(wunm::UserNotificationListener::Current(), notify_, msg_, accessMsg_, wake_, accessAllowed_, always_);
+        while (!stop_) {
+            std::vector<ToastClick> clicks;
+            {
+                std::lock_guard lock(clicksMutex_);
+                clicks.swap(clicks_);
+            }
+            for (const auto& click : clicks)
+                PostMessageW(notify_, activatedMsg_, WPARAM(click.cardId), runner.Activate(click) ? 1 : 0);
+            runner.Step();
+        }
     } catch (const winrt::hresult_error& e) {
+        accessAllowed_ = false;
         Log(L"listener: unavailable 0x%08X", unsigned(e.code()));
     }
     winrt::uninit_apartment();

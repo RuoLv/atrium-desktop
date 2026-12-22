@@ -66,6 +66,13 @@ public sealed partial class NavLabel : StackPanel
         Spacing = 12;
         Children.Add(_icon);
         Children.Add(_text);
+        // The item's states set its presenter's ink (white when selected); the text inherits it, the icon is told.
+        Loaded += (_, _) =>
+        {
+            if (Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(this) is not ContentPresenter presenter) return;
+            _icon.Foreground = presenter.Foreground;
+            presenter.RegisterPropertyChangedCallback(ContentPresenter.ForegroundProperty, (_, _) => _icon.Foreground = presenter.Foreground);
+        };
     }
 
     public Icon Icon { get => _icon.Icon; set => _icon.Icon = value; }

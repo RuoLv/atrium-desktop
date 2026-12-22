@@ -1,0 +1,89 @@
+name: anti-spam
+
+on:
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  issues: write
+
+jobs:
+  check-comment:
+    if: ${{ !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Delete high-confidence RCE phishing comments
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+          COMMENT_AUTHOR: ${{ github.event.comment.user.login }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          body = os.environ.get("COMMENT_BODY", "")
+          # Strip zero-width chars and PowerShell intra-word backtick obfuscation (e.g. i`e`x).
+          norm = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]", "", body)
+          norm = re.sub(r"(?<=[A-Za-z])`(?=[A-Za-z])", "", norm)
+          norm = re.sub(r"\s+", " ", norm).strip()
+
+          iex_re = re.compile(r"\b(?:iex|invoke-expression)\b", re.I)
+          iex_payload_re = re.compile(
+              r"(?:\b(?:irm|iwr|invoke-restmethod|invoke-webrequest)\b"
+              r"|downloadstring|downloadfile|net\.webclient|https?://"
+              r"|-f\s*[\"']|frombase64string|\[char\])",
+              re.I,
+          )
+          rules = [
+              ("ps-iex-remote", lambda s: bool(iex_re.search(s) and iex_payload_re.search(s))),
+              (
+                  "ps-encoded",
+                  re.compile(
+                      r"\b(?:powershell|pwsh)(?:\.exe)?\b.{0,160}\s-(?:e|ec|enc|encodedcommand)\s+[A-Za-z0-9+/=]{20,}",
+                      re.I,
+                  ).search,
+              ),
+              ("mshta-url", re.compile(r"\bmshta(?:\.exe)?\s+[\"']?https?://", re.I).search),
+              ("certutil-urlcache", re.compile(r"\bcertutil(?:\.exe)?\b.{0,120}-urlcache\b", re.I).search),
+              (
+                  "pipe-shell-exec",
+                  re.compile(r"\b(?:curl|wget)(?:\.exe)?\b.{0,160}\|\s*(?:sh|bash|zsh|pwsh|powershell|iex)\b", re.I).search,
+              ),
+          ]
+
+          matched = next((name for name, pred in rules if pred(norm)), None)
+          if not matched:
+              print("No high-confidence RCE spam pattern matched.")
+              sys.exit(0)
+
+          repo = os.environ["REPO"]
+          comment_id = os.environ["COMMENT_ID"]
+          author = os.environ["COMMENT_AUTHOR"]
+          issue_number = os.environ["ISSUE_NUMBER"]
+
+          subprocess.run(
+              ["gh", "api", "-X", "DELETE", f"repos/{repo}/issues/comments/{comment_id}"],
+              check=True,
+          )
+          print(f"Deleted spam comment {comment_id} on #{issue_number} by @{author} (rule={matched})")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              preview = norm[:160].replace("`", "'").replace("|", "/")
+              with open(summary_path, "a", encoding="utf-8") as f:
+                  f.write(
+                      "### Deleted RCE phishing comment\n\n"
+                      f"- **Issue**: `#{issue_number}`\n"
+                      f"- **Author**: `@{author}`\n"
+                      f"- **Comment ID**: `{comment_id}`\n"
+                      f"- **Matched rule**: `{matched}`\n"
+                      f"- **Preview**: `{preview}`\n"
+                  )
+          PY

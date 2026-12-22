@@ -79,6 +79,12 @@ int StageManager::NearestWindowDepth(const std::unordered_map<HWND, int>& depth,
 bool StageManager::Transient(HWND h)
 {
     const LONG_PTR style = GetWindowLongPtrW(h, GWL_STYLE), ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+    // Shell confirmations can have no owner. A modal dialog must not displace the work it confirms.
+    if ((style & WS_POPUP) && !(style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) && !(ex & WS_EX_APPWINDOW)) {
+        wchar_t cls[32]{};
+        if (GetClassNameW(h, cls, int(std::size(cls))) && wcscmp(cls, L"#32770") == 0)
+            return true;
+    }
     if ((ex & WS_EX_TOPMOST) && (style & WS_CAPTION) != WS_CAPTION)
         return true;
     MONITORINFO mi{sizeof(mi)};
@@ -109,6 +115,58 @@ std::wstring StageManager::AppKeyOf(const std::wstring& key)
 }
 
 bool StageManager::HasKey(const Set& set, const std::wstring& key) { return std::ranges::find(set, key) != set.end(); }
+
+bool StageManager::HasArrangedStageWindowOnMonitor() const
+{
+    for (const TaskItem& t : items_) {
+        if (!HasKey(stage_, t.key))
+            continue;
+        for (HWND h : t.windows) {
+            if (parked_.contains(h) || !IsWindowVisible(h) || !OnMonitor(h, monitor_) || !IsStageWindowArranged(h))
+                continue;
+            BOOL cloaked = FALSE;
+            if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
+                continue;
+            return true;
+        }
+    }
+    return false;
+}
+
+StageManager::Set StageManager::CollectInitialArrangedGroup(HWND root, const std::wstring& rootKey) const
+{
+    Set group;
+    if (!rootKey.empty())
+        group.push_back(rootKey);
+    std::unordered_map<HWND, std::wstring> candidates;
+    for (const TaskItem& t : items_) {
+        if (t.key == rootKey)
+            continue;
+        for (HWND h : t.windows) {
+            if (h == dragWindow_ || !IsWindow(h) || !IsWindowVisible(h) || !OnMonitor(h, monitor_) || Transient(h) || !IsStageWindowArranged(h))
+                continue;
+            BOOL cloaked = FALSE;
+            if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
+                continue;
+            candidates.emplace(h, t.key);
+        }
+    }
+    RECT rootRect{};
+    if (candidates.empty() || !GetWindowRect(root, &rootRect))
+        return group;
+    std::vector<RECT> frontRects = {rootRect};
+    for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        const auto it = candidates.find(h);
+        if (it == candidates.end() || HasKey(group, it->second))
+            continue;
+        RECT r{};
+        if (!GetWindowRect(h, &r) || IsStageRectMostlyCovered(r, frontRects))
+            continue;
+        group.push_back(it->second);
+        frontRects.push_back(r);
+    }
+    return group;
+}
 
 void StageManager::ActionWorker()
 {
@@ -222,18 +280,19 @@ void StageManager::ParkReplacedWindows(const Set& keys, Set& left, Set& others)
 // front; then every other app's windows on this screen go to the strip: windows that were together
 // on the stage move together as one group at the top, and any other visible windows go on cards of
 // their own.
-void StageManager::Stage(const Set& keys, bool add, HWND front, bool activate, const std::unordered_map<HWND, Pose>* fly)
+void StageManager::Stage(const Set& keys, bool add, HWND front, bool activate, const std::unordered_map<HWND, Pose>* fly, bool logChange)
 {
+    lastDecision_ = {};
     Unpark(keys, front, activate, fly);
     if (!add) {
         openIntent_.Cancel(); // a different stage supersedes an app launch still waiting for a window
         Set left, others;     // the stage's windows that were up; the rest
         ParkReplacedWindows(keys, left, others);
         const std::vector<Set> added = StageApplyReplacedGroups(recent_, stage_, keys, left, others);
-        if (!keys.empty() || !added.empty())
+        if (logChange && (!keys.empty() || !added.empty()))
             Log(L"stage: %s on the stage, %zu set(s) to the strip", keys.empty() ? L"the desktop" : keys.front().c_str(), added.size());
     } else {
-        if (!keys.empty())
+        if (logChange && !keys.empty())
             Log(L"stage: %s joins the stage", keys.front().c_str());
         for (const std::wstring& k : keys)
             if (!HasKey(stage_, k))
@@ -253,6 +312,7 @@ void StageManager::Park(HWND window, const std::wstring& key)
     p.seq = ++seq_;
     p.since = GetTickCount64();
     p.down = false;
+    p.arranged = IsStageWindowArranged(window);
     if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &p.frame, sizeof(p.frame))))
         GetWindowRect(window, &p.frame);
     parked_[window] = p;
@@ -470,7 +530,7 @@ void StageManager::InterceptMinimize(HWND window)
     if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame))))
         GetWindowRect(window, &frame);
     const ULONGLONG now = GetTickCount64();
-    parked_[window] = Parked{key, ++seq_, now, false, frame};
+    parked_[window] = Parked{key, ++seq_, now, false, frame, IsStageWindowArranged(window)};
     up_.erase(window);
     bool anyUp = false;
     for (HWND h : ownerTask->windows) {
@@ -552,6 +612,12 @@ void StageManager::UpdateIconVersions(const std::vector<TaskItem>& items)
             } else {
                 ++ki;
             }
+        }
+        // A placeholder card (a window with no printable picture) draws the app's icon too: have
+        // PictureOf read it again from the icon pack.
+        if (auto ph = placeholders_.find(t.key); ph != placeholders_.end()) {
+            surface_.ForgetImage(L"stage|p|" + t.key);
+            ph->second.hasIcon = false;
         }
     }
     std::erase_if(iconVersions_, [&](const auto& kv) { return !active.contains(kv.first); });
@@ -667,6 +733,8 @@ void StageManager::MoveBeside(HWND window, bool allowCrossMonitor)
     if (down ? (GetWindowPlacement(window, &wp) && (wp.flags & WPF_RESTORETOMAXIMIZED)) : Transient(window))
         return;
     auto parked = parked_.find(window);
+    if (down ? (parked != parked_.end() && parked->second.arranged) : (OnMonitor(window, monitor_) && IsStageWindowArranged(window)))
+        return; // snapped/arranged sets return to their exact split-screen rectangles
     RECT frame{};
     if (down) {
         if (parked == parked_.end() || !Active() || autoHide_ || IsRectEmpty(&rect_))
@@ -805,6 +873,9 @@ void StageManager::RestoreAll()
 {
     suspendedState_ = {};
     openIntent_.Cancel();
+    buttonHold_ = {};
+    lastDecision_ = {};
+    OnStripDragLeave();
     std::unique_lock lk(actionLock_);
     actions_.clear();
     lk.unlock();

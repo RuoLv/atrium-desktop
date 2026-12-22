@@ -18,6 +18,7 @@
 #include "ui/kit.h"
 #include "ui/launchpad_model.h"
 #include "ui/surface.h"
+#include "ui/text_field.h"
 
 #include <windows.h>
 
@@ -65,13 +66,12 @@ public:
     std::function<void(const CatalogApp& app, POINT screen, std::function<void(bool picked)> done, std::vector<AppMenuExtra> extras)> onAppMenu;
 
 private:
-    static constexpr UINT_PTR kCloseTimer = 0x4C50, kCaretTimer = 0x4C51, kDragTimer = 0x4C53;
+    static constexpr UINT_PTR kCloseTimer = 0x4C50, kCaretTimer = 0x4C51, kDragTimer = 0x4C53, kEditCaretTimer = 0x4C54;
     static constexpr UINT kOutsideClickMsg = WM_APP + 0x4C; // a button pressed anywhere (KeyboardHook's mouse watcher)
     static constexpr UINT kAddAppMsg = WM_APP + 0x4D;       // opens File Explorer picker for portable/custom apps
     static constexpr const wchar_t* kAllCategoryId = L"#all";
     static constexpr const wchar_t* kExternalPick = L"#pick"; // pickCategory_ while Pick() chooses
-    static constexpr int kSearch = -1, kCatAdd = -500, kCatBase = -501, kCatEditBox = -600, kAddApps = -700, kPickCancel = -701, kPickDone = -702,
-                         kSearchClear = -703;
+    static constexpr int kSearch = -1, kCatAdd = -500, kCatBase = -501, kCatEditBox = -600, kAddApps = -700, kPickCancel = -701, kPickDone = -702;
     static constexpr int kFolderTitle = -900, kGlass = -1000;
     static constexpr int kEdgeLeftAnim = -20001, kEdgeRightAnim = -20002;
     static constexpr float kDragEdgeMargin = 40.f;
@@ -133,8 +133,11 @@ private:
 
     // Input (launchpad_input.cpp).
     bool Message(UINT m, WPARAM w, LPARAM l, LRESULT& result);
+    bool PointerMessage(UINT m, WPARAM w, LPARAM l, POINT pt, LRESULT& result);
+    bool MouseMove(POINT pt, LRESULT& result);
+    void MouseDown(WPARAM w, POINT pt, LRESULT& result);
+    bool TextMessage(UINT m, WPARAM w, LPARAM l, LRESULT& result);
     bool Key(WPARAM key);
-    void Type(wchar_t ch);
     void Press(POINT pt);
     void Drag(POINT pt);
     void Release(POINT pt);
@@ -147,7 +150,6 @@ private:
     int HitAt(POINT pt) const;
     void SetPage(int page);
     void Launch(int index);
-    bool ImeMessage(UINT m, WPARAM w, LPARAM l, LRESULT& result);
 
     // Categories UI & management (launchpad_categories_ui.cpp).
     std::wstring CategoryTitle(const LaunchpadCategory& cat) const;
@@ -186,7 +188,7 @@ private:
     int EditCategoryHitId() const;
 
     // Arranging & custom folders (launchpad_drag.cpp).
-    bool Arranging() const { return !Picking() && query_.empty() && (openFolder_.empty() || IsArrangeableFolder(openFolder_)); }
+    bool Arranging() const { return !Picking() && Query().empty() && (openFolder_.empty() || IsArrangeableFolder(openFolder_)); }
     std::vector<int> DragOrder() const;
     void Lift();
     void MoveLifted(POINT pt);
@@ -210,15 +212,15 @@ private:
     void ApplyOrder(); // tiles_ in the user's order
     D2D1_RECT_F Glide(const std::wstring& id, D2D1_RECT_F cell, int page, float dx); // where a tile is drawn as it makes room
     void PaintLifted(Canvas& c, const Theme& t);
-    void PlaceIme();
 
     void Finish();          // the closing has played: the window goes, the focus goes back
     void OutsideMouseDown(POINT screen); // as the start menu: a press outside the sheet closes it
-    void Filter();          // shown_ from apps_ and query_
+    void Filter();          // shown_ from apps_ and Query()
     int Pages() const;
+    const std::wstring& Query() const { return searchField_.Text(); }
     const std::vector<CatalogApp>& Shown() const
     {
-        if (!query_.empty())
+        if (!Query().empty())
             return shown_;
         if (const auto* folder = FolderApps(openFolder_))
             return *folder;
@@ -227,6 +229,8 @@ private:
 
     Surface surface_;
     AppCatalog& catalog_;
+    kit::TextField searchField_;
+    kit::TextField editField_;
     static constexpr const wchar_t* kFolderId = L"#system";          // the system folder's tile among tiles_
     static constexpr const wchar_t* kMicrosoftFolderId = L"#microsoft"; // built-in Microsoft apps folder
     std::vector<CatalogApp> apps_, shown_;
@@ -244,16 +248,11 @@ private:
     std::wstring openFolder_;
     InlineEdit inlineEdit_ = InlineEdit::None;
     std::wstring editCatId_;
-    std::wstring nameDraft_;
-    D2D1_RECT_F folderTitleRect_{}, catBarRect_{}, catEditRect_{};
+    D2D1_RECT_F folderTitleRect_{}, catBarRect_{};
     std::vector<CatPillHit> catDragPills_;
     float catScrollX_ = 0.f, catMaxScroll_ = 0.f;
     bool ensureCatVisible_ = false;
     int catDragHover_ = -1;
-    std::wstring query_;
-    std::wstring composition_;
-    bool searchFocused_ = false;
-    float caretX_ = 0;
     LaunchpadGrid grid_;
     float w_ = 0, h_ = 0; // the window, DIP
     float radius_ = 24;   // the bar's popups' corner
@@ -290,6 +289,7 @@ private:
     std::vector<std::wstring> pageIconIds_;
     std::vector<Hit> hits_;
     std::vector<std::pair<std::wstring, int>> visibleIcons_, askedIcons_;
+    uint64_t iconGeneration_ = 0; // the pack generation the drawn icons belong to
     std::wstring tipText_;
     D2D1_RECT_F tipRect_{};
     kit::States states_;

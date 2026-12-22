@@ -32,15 +32,23 @@ namespace atrium {
 
 namespace {
 
-// A click on an entry while its panel is open closes it; the press that closed it must not open it again on the same bar.
-template<class Panel, class OpenFn> void TogglePanel(Panel& panel, MenuBar& bar, OpenFn open)
+template<class Panel> void ClosePanel(Panel& panel, bool animate)
 {
-    const bool sameBar = g_app.activeMenuBar == &bar;
-    if (panel.Visible()) {
+    if constexpr (requires { panel.Close(animate); })
+        panel.Close(animate);
+    else
         panel.Close();
-        if (sameBar)
+}
+
+// A click on an entry while its panel is open closes it; the press that closed it must not open it again on the same bar.
+template<class Panel, class OpenFn> void TogglePanel(Panel& panel, MenuBar& bar, OpenFn open, bool sameEntry = true)
+{
+    const bool same = g_app.activeMenuBar == &bar && sameEntry;
+    if (panel.Visible()) {
+        ClosePanel(panel, same);
+        if (same)
             return;
-    } else if (sameBar && GetTickCount64() - panel.LastClosed() < 400) {
+    } else if (same && GetTickCount64() - panel.LastClosed() < 400) {
         return;
     }
     g_app.activeMenuBar = &bar;
@@ -165,6 +173,46 @@ std::shared_ptr<const TrayIcon> KeptAppTrayIcon(const std::wstring& exe, const s
     return chosen;
 }
 
+// Propagate live source updates from the owning menu bar to the control centre and secondary bars.
+void ConfigureMenuBarSources(MenuBar& bar)
+{
+    if (!bar.OwnsSources())
+        return;
+    bar.onWeatherChanged = [](const Weather& weather) {
+        g_app.control->SetWeather(weather);
+        for (const auto& secondary : g_app.secondaryMenuBars)
+            secondary->SetWeather(weather);
+    };
+    bar.onRadioChanged = [](bool btPresent, bool btOn) {
+        if (g_app.control)
+            g_app.control->SetBluetoothRadio(btPresent, btOn);
+        for (const auto& secondary : g_app.secondaryMenuBars)
+            secondary->SetRadio(btPresent, btOn);
+    };
+    bar.onNetSpeedChanged = [](const MenuBarNetSpeed& speed) {
+        for (const auto& secondary : g_app.secondaryMenuBars)
+            secondary->SetNetSpeed(speed);
+    };
+    bar.sampleNetwork = [](NetworkMonitor& net) {
+        if (g_app.widgets)
+            g_app.widgets->SampleNetworkWith(net);
+        else
+            net.Sample();
+    };
+    bar.onNetSampled = [] {
+        if (g_app.control && g_app.control->Visible() && g_app.menuBar)
+            g_app.control->SetNetwork(g_app.menuBar->CurrentNetwork());
+    };
+    bar.onSysMonChanged = [](const MenuBarSysMon& usage) {
+        for (const auto& secondary : g_app.secondaryMenuBars)
+            secondary->SetSysMon(usage);
+    };
+    bar.onQuotaChanged = [](const QuotaReading& quota) {
+        for (const auto& secondary : g_app.secondaryMenuBars)
+            secondary->SetQuota(quota);
+    };
+}
+
 } // namespace
 
 void ToggleIme()
@@ -205,11 +253,22 @@ void PickAppsForSettings(uint64_t id, PickPurpose purpose)
 void ConfigureMenuBar(MenuBar& bar)
 {
     auto control = [&bar](ControlCenter::Panel panel) {
-        return [&bar, panel](RECT anchor, RECT strip) { TogglePanel(*g_app.control, bar, [&] { g_app.control->Open(anchor, strip, panel); }); };
+        return [&bar, panel](RECT anchor, RECT strip) {
+            TogglePanel(*g_app.control, bar, [&] { g_app.control->Open(anchor, strip, panel); }, g_app.control->CurrentPanel() == panel);
+        };
     };
     bar.onControl = control(ControlCenter::Panel::All);
     bar.onWifi = control(ControlCenter::Panel::Wifi);
-    bar.onBluetooth = control(ControlCenter::Panel::Bluetooth);
+    bar.onBluetooth = [&bar](RECT anchor, RECT strip) {
+        TogglePanel(
+            *g_app.control, bar,
+            [&] {
+                if (bar.BtPresent())
+                    g_app.control->SetBluetoothRadio(bar.BtPresent(), bar.BtOn());
+                g_app.control->Open(anchor, strip, ControlCenter::Panel::Bluetooth);
+            },
+            g_app.control->CurrentPanel() == ControlCenter::Panel::Bluetooth);
+    };
     bar.onClock = [&bar](RECT anchor, RECT strip) { TogglePanel(*g_app.calendar, bar, [&] { g_app.calendar->Open(anchor, strip); }); };
     // The bar's tray and now-playing entries: the same panel and card, below the clicked menu bar.
     bar.onTray = [&bar](RECT anchor, RECT strip) {
@@ -227,7 +286,26 @@ void ConfigureMenuBar(MenuBar& bar)
         OpenSettings();
     }; // as macOS's apple menu opens the system's settings
     bar.onApp = OpenKeptApp;
+    bar.onAppReorder = [&bar](size_t from, size_t to) {
+        if (!g_app.server || from >= bar.Apps().size() || to >= bar.Apps().size())
+            return false;
+        const MenuBarAppId source = KeptAppIdentity(bar.Apps()[from]);
+        std::vector<PinnedApp> desired = bar.Apps();
+        if (!MoveMenuBarApp(desired, from, to))
+            return false;
+        MenuBarAppAnchor previous, next;
+        if (to > 0)
+            previous = KeptAppIdentity(desired[to - 1]);
+        if (to + 1 < desired.size())
+            next = KeptAppIdentity(desired[to + 1]);
+        MenuBarReorderChange change(source, std::move(previous), std::move(next));
+        const bool saved = g_app.server->Modify([&](Settings& s) { change.Apply(s.menuBarApps, KeptAppIdentity); });
+        if (saved && change.Moved())
+            SyncMenuBars(g_app.server->Current());
+        return saved && change.Moved();
+    };
     bar.appIdentity = KeptAppIdentity;
+    bar.SetIconPack(g_app.iconPack); // a bar created while a pack is active (a display added later) uses it
     bar.trayIconFor = KeptAppTrayIcon;
     bar.trayIconsFor = KeptAppTrayIcons;
     bar.trayAttention = [](const TrayIcon& icon) { return g_app.trayPanel && g_app.trayPanel->HasAttention(icon); };
@@ -247,41 +325,25 @@ void ConfigureMenuBar(MenuBar& bar)
     };
     // The weather's own page (the centre's glass), which opens Windows' Weather (MSN Weather) at its foot.
     bar.onWeather = [&bar](RECT anchor, RECT strip) {
-        g_app.control->SetWeather(bar.CurrentWeather());
-        TogglePanel(*g_app.control, bar, [&] { g_app.control->Open(anchor, strip, ControlCenter::Panel::Weather); });
+        TogglePanel(
+            *g_app.control, bar,
+            [&] {
+                g_app.control->SetWeather(bar.CurrentWeather());
+                g_app.control->Open(anchor, strip, ControlCenter::Panel::Weather);
+            },
+            g_app.control->CurrentPanel() == ControlCenter::Panel::Weather);
     };
     bar.onNetSpeed = [&bar](RECT anchor, RECT strip) {
-        if (g_app.menuBar)
-            g_app.control->SetNetwork(g_app.menuBar->CurrentNetwork());
-        TogglePanel(*g_app.control, bar, [&] { g_app.control->Open(anchor, strip, ControlCenter::Panel::Network); });
+        TogglePanel(
+            *g_app.control, bar,
+            [&] {
+                if (g_app.menuBar)
+                    g_app.control->SetNetwork(g_app.menuBar->CurrentNetwork());
+                g_app.control->Open(anchor, strip, ControlCenter::Panel::Network);
+            },
+            g_app.control->CurrentPanel() == ControlCenter::Panel::Network);
     };
-    if (bar.OwnsSources()) {
-        bar.onWeatherChanged = [](const Weather& weather) {
-            g_app.control->SetWeather(weather);
-            for (const auto& secondary : g_app.secondaryMenuBars)
-                secondary->SetWeather(weather);
-        };
-        bar.onRadioChanged = [](bool btPresent, bool btOn) {
-            for (const auto& secondary : g_app.secondaryMenuBars)
-                secondary->SetRadio(btPresent, btOn);
-        };
-        bar.onNetSpeedChanged = [](const MenuBarNetSpeed& speed) {
-            for (const auto& secondary : g_app.secondaryMenuBars)
-                secondary->SetNetSpeed(speed);
-        };
-        bar.onNetSampled = [] {
-            if (g_app.control && g_app.control->Visible() && g_app.menuBar)
-                g_app.control->SetNetwork(g_app.menuBar->CurrentNetwork());
-        };
-        bar.onSysMonChanged = [](const MenuBarSysMon& usage) {
-            for (const auto& secondary : g_app.secondaryMenuBars)
-                secondary->SetSysMon(usage);
-        };
-        bar.onQuotaChanged = [](const QuotaReading& quota) {
-            for (const auto& secondary : g_app.secondaryMenuBars)
-                secondary->SetQuota(quota);
-        };
-    }
+    ConfigureMenuBarSources(bar);
     bar.onSpotlight = [&bar] {
         g_app.activeMenuBar = &bar;
         if (g_app.extras)
@@ -301,8 +363,82 @@ void ConfigureMenuBar(MenuBar& bar)
     };
 }
 
+void CancelTrayMenuBarDrag()
+{
+    SharedMenuBarDragOverlay().Cancel();
+    ForMenuBars([](MenuBar& bar) { bar.CancelAppDrop(); });
+}
+
+void MoveTrayIconToMenuBar(const TrayIcon& icon, POINT at)
+{
+    MenuBarDragOverlay& overlay = SharedMenuBarDragOverlay();
+    if (overlay.Following())
+        overlay.Move(at);
+    else
+        overlay.Show(icon, at);
+    ForMenuBars([&](MenuBar& bar) { bar.TrackAppDrop(at); });
+}
+
+PinnedApp PinnedAppFromTrayIcon(const TrayIcon& icon)
+{
+    PinnedApp pin;
+    pin.name = TrayModel::Title(icon.tip);
+    pin.path = icon.exe;
+    if (pin.name.empty()) {
+        const size_t slash = icon.exe.find_last_of(L"\\/");
+        pin.name = slash == std::wstring::npos ? icon.exe : icon.exe.substr(slash + 1);
+    }
+    if (!icon.packageFamily.empty())
+        pin.aumid = detail::PackagedAumidForExe(icon.exe);
+    return pin;
+}
+
+bool DropTrayIconOnMenuBar(const TrayIcon& icon, POINT at)
+{
+    MenuBar* targetBar = nullptr;
+    ForMenuBars([&](MenuBar& bar) {
+        if (!targetBar && bar.TrackAppDrop(at))
+            targetBar = &bar;
+    });
+    if (!targetBar || !icon.trustedIdentity || icon.exe.empty() || !g_app.server) {
+        CancelTrayMenuBarDrag();
+        return false;
+    }
+    const auto drop = targetBar->TakeAppDrop(at);
+    if (!drop) {
+        CancelTrayMenuBarDrag();
+        return false;
+    }
+    const PinnedApp pin = PinnedAppFromTrayIcon(icon);
+    const auto identity = MenuBarIdentityWithPackageFamily(KeptAppIdentity(pin), icon.packageFamily);
+    MenuBarAppAnchor previous, next;
+    if (drop->appIndex > 0 && drop->appIndex <= targetBar->Apps().size())
+        previous = KeptAppIdentity(targetBar->Apps()[drop->appIndex - 1]);
+    if (drop->appIndex < targetBar->Apps().size())
+        next = KeptAppIdentity(targetBar->Apps()[drop->appIndex]);
+    MenuBarInsertChange change(pin, std::move(previous), std::move(next), identity);
+    const bool saved = g_app.server->Modify([&](Settings& s) { change.Apply(s.menuBarApps, KeptAppIdentity); });
+    const MenuBarAppInsertResult inserted = change.PersistedResult();
+    if (saved)
+        SyncMenuBars(g_app.server->Current());
+    else
+        targetBar->CancelAppDrop();
+    if (saved && inserted == MenuBarAppInsertResult::Added) {
+        SharedMenuBarDragOverlay().Drop(drop->center);
+        Log(L"menubar: tray icon kept at %zu (%s)", drop->appIndex, pin.name.c_str());
+    } else {
+        SharedMenuBarDragOverlay().Cancel();
+    }
+    return saved && inserted != MenuBarAppInsertResult::Full && inserted != MenuBarAppInsertResult::Unmapped;
+}
+
 void InitializeMenuBar(HINSTANCE instance)
 {
+    if (g_app.trayPanel) {
+        g_app.trayPanel->onMenuBarDrag = MoveTrayIconToMenuBar;
+        g_app.trayPanel->onMenuBarDragCancel = CancelTrayMenuBarDrag;
+        g_app.trayPanel->onMenuBarDrop = DropTrayIconOnMenuBar;
+    }
     g_app.menuBar = std::make_unique<MenuBar>(instance, std::wstring{}, true);
     ConfigureMenuBar(*g_app.menuBar);
     if (g_app.extras)
@@ -349,8 +485,9 @@ void SyncMenuBars(const Settings& settings, bool refresh)
         retired.push_back(std::move(bar));
         return true;
     });
+    const MenuBarVisibility visibility{settings.menuBarAutoHide, settings.menuBarFullscreenHide, settings.menuBarDodge};
     for (const auto& bar : retired)
-        bar->Apply(false, style, settings.menuBarItems, settings.menuBarApps, settings.menuBarMonochrome);
+        bar->Apply(false, style, settings.menuBarItems, settings.menuBarApps, settings.menuBarMonochrome, visibility, settings.menuBarAppsRunningOnly);
     retired.clear();
     if (closeActive)
         CloseBarPopups();
@@ -364,7 +501,7 @@ void SyncMenuBars(const Settings& settings, bool refresh)
     auto items = settings.menuBarItems;
     if (!settings.spotlight)
         std::erase(items, L"spotlight");
-    g_app.menuBar->Apply(on, style, items, settings.menuBarApps, settings.menuBarMonochrome);
+    g_app.menuBar->Apply(on, style, items, settings.menuBarApps, settings.menuBarMonochrome, visibility, settings.menuBarAppsRunningOnly);
     if (!on && g_app.activeMenuBar == g_app.menuBar.get())
         g_app.activeMenuBar = nullptr;
 
@@ -395,7 +532,7 @@ void SyncMenuBars(const Settings& settings, bool refresh)
         bar->SetQuotaConfig(settings.quotaUrl, settings.quotaToken, settings.quotaUser);
         if (refresh)
             bar->RefreshDisplays();
-        bar->Apply(on, style, items, settings.menuBarApps, settings.menuBarMonochrome);
+        bar->Apply(on, style, items, settings.menuBarApps, settings.menuBarMonochrome, visibility, settings.menuBarAppsRunningOnly);
     }
 }
 

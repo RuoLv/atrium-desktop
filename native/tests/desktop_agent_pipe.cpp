@@ -364,20 +364,18 @@ TEST(DesktopAgentPipeTest, SyncErrorMoreDataAndBounds)
                                 overLimitErr == ERROR_INSUFFICIENT_BUFFER;
         });
         ASSERT_EQ(WaitForSingleObject(boundReady.get(), 3000), WAIT_OBJECT_0) << "OverLimit pipe server created";
-        {
-            const winrt::handle cli{ConnectSameUserPipeClient(boundPipe, 3000, quit.get())};
-            const winrt::handle cliEv{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
-            if (cli.get() != INVALID_HANDLE_VALUE && cliEv) {
-                OVERLAPPED ov{};
-                ov.hEvent = cliEv.get();
-                EXPECT_TRUE(WritePipeMessageOverlappedTimed(cli.get(), ov, quit.get(), 3000, kBoundLimit + 1, MakeAsciiPayload(kBoundLimit + 1, 'Z')))
-                    << "client wrote maxBytes+1 payload";
-            }
-        }
+        const winrt::handle cli{ConnectSameUserPipeClient(boundPipe, 3000, quit.get())};
+        const winrt::handle cliEv{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+        ASSERT_TRUE(cli && cli.get() != INVALID_HANDLE_VALUE && cliEv) << "OverLimit pipe client connected";
+        OVERLAPPED ov{};
+        ov.hEvent = cliEv.get();
+        ASSERT_TRUE(WritePipeMessageOverlappedTimed(cli.get(), ov, quit.get(), 3000, kBoundLimit + 1, MakeAsciiPayload(kBoundLimit + 1, 'Z')))
+            << "client wrote maxBytes+1 payload";
+        // The payload fits in the pipe buffer. Keep the client alive until the server has actually read it.
         boundGuard.stopEvent = nullptr;
         boundGuard.StopAndJoin();
     }
-    EXPECT_TRUE(overLimitRejected) << "reader rejects maxBytes+1 message with ERROR_INSUFFICIENT_BUFFER";
+    EXPECT_TRUE(overLimitRejected) << "expected ERROR_INSUFFICIENT_BUFFER, got " << overLimitErr;
 }
 
 TEST(DesktopAgentPipeTest, LargeLifecycleAndSettingsPayloads)

@@ -1,9 +1,12 @@
 #include "ui/menu_bar.h"
 
+#include "shell/tray_model.h"
+
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +27,55 @@ struct MenuBarTestAccess {
 
     static HWND Hwnd(const MenuBar& bar) { return bar.surface_.Hwnd(); }
     static int Pressed(const MenuBar& bar) { return bar.pressed_; }
+    static void CallApplyBackdrop(MenuBar& bar) { bar.ApplyBackdrop(); }
+    static size_t AppSlotCount(const MenuBar& bar) { return bar.appSlots_.size(); }
+
+    static void ConfigureApps(MenuBar& bar, const std::vector<PinnedApp>& apps, bool runningOnly = true)
+    {
+        bar.appIdentity = [](const PinnedApp& app) { return std::pair{app.path, std::wstring{}}; };
+        bar.trayIconsFor = [](const std::wstring& exe, const std::wstring&) {
+            auto icon = std::make_shared<TrayIcon>();
+            icon->exe = exe;
+            icon->tip = exe;
+            icon->recordId = L"test:" + exe;
+            return std::vector<std::shared_ptr<const TrayIcon>>{std::move(icon)};
+        };
+        bar.Apply(false, MenuBarStyle::Light, {}, apps, false, MenuBarVisibility{}, runningOnly);
+        ConfigureHiddenLayout(bar, {});
+        bar.shown_ = true;
+        bar.Layout();
+    }
+
+    // Apps with no live tray icons (not running), for the always-shown shortcut mode.
+    static void ConfigureAppsWithoutTray(MenuBar& bar, const std::vector<PinnedApp>& apps, bool runningOnly)
+    {
+        bar.appIdentity = [](const PinnedApp& app) { return std::pair{app.path, std::wstring{}}; };
+        bar.trayIconsFor = [](const std::wstring&, const std::wstring&) { return std::vector<std::shared_ptr<const TrayIcon>>{}; };
+        bar.Apply(false, MenuBarStyle::Light, {}, apps, false, MenuBarVisibility{}, runningOnly);
+        ConfigureHiddenLayout(bar, {});
+        bar.shown_ = true;
+        bar.Layout();
+    }
+
+    static void ApplyRunningOnly(MenuBar& bar, const std::vector<std::wstring>& items, const std::vector<PinnedApp>& apps, bool runningOnly)
+    {
+        bar.Apply(false, MenuBarStyle::Light, items, apps, false, MenuBarVisibility{}, runningOnly);
+        ConfigureHiddenLayout(bar, items);
+    }
+
+    static bool HasItem(const MenuBar& bar, const std::wstring& key)
+    {
+        return std::ranges::any_of(bar.items_, [&](const MenuBar::Item& item) { return item.key == key; });
+    }
+
+    static std::vector<std::wstring> AppOrder(const MenuBar& bar)
+    {
+        std::vector<std::wstring> names;
+        names.reserve(bar.apps_.size());
+        for (const PinnedApp& app : bar.apps_)
+            names.push_back(app.name);
+        return names;
+    }
 
     static POINT ItemCenterScreen(const MenuBar& bar, const std::wstring& key)
     {
@@ -209,6 +261,27 @@ TEST(MenuBarInteractionTest, TemplatePreservesSilhouettesAndTrimsPadding)
     EXPECT_EQ(diagonal.Bytes()[7], 0);
 }
 
+TEST(MenuBarInteractionTest, DisabledAppBarCannotInterceptClicksAfterShellReshow)
+{
+    MenuBar bar(GetModuleHandleW(nullptr), L"disconnected-test-display", false);
+    MenuBarTestAccess::ConfigureHiddenLayout(bar, {L"clock"});
+    MenuBarTestAccess::CallApplyBackdrop(bar);
+    const HWND hwnd = MenuBarTestAccess::Hwnd(bar);
+    ASSERT_NE(hwnd, nullptr);
+    bar.Apply(false, MenuBarStyle::Light, {L"clock"}, {}, false);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    EXPECT_FALSE(IsWindowVisible(hwnd));
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    EXPECT_FALSE(IsWindowVisible(hwnd));
+    const HRGN region = CreateRectRgn(0, 0, 0, 0);
+    ASSERT_NE(region, nullptr);
+    EXPECT_EQ(GetWindowRgn(hwnd, region), NULLREGION);
+    ShowWindow(hwnd, SW_HIDE);
+    bar.Apply(true, MenuBarStyle::Light, {L"clock"}, {}, false);
+    EXPECT_NE(GetWindowRgn(hwnd, region), NULLREGION);
+    DeleteObject(region);
+}
+
 TEST(MenuBarInteractionTest, LeftClickSurvivesReleaseCaptureSynchronously)
 {
     MenuBar bar(GetModuleHandleW(nullptr));
@@ -304,6 +377,372 @@ TEST(MenuBarInteractionTest, DestructorReleasesActiveCapture)
     EXPECT_EQ(GetCapture(), nullptr);
 }
 
+TEST(MenuBarInteractionTest, DropInsertionUsesVisualMidpointsAndAppIndices)
+{
+    const std::vector<float> centers{100.f, 130.f, 160.f};
+    EXPECT_EQ(MenuBarInsertSlot({}, 100.f), 0u) << "an empty app area has one insertion gap";
+    EXPECT_EQ(MenuBarInsertSlot(centers, 80.f), 0u) << "before the first icon inserts at the front";
+    EXPECT_EQ(MenuBarInsertSlot(centers, 115.f), 1u) << "past the first midpoint inserts before the second icon";
+    EXPECT_EQ(MenuBarInsertSlot(centers, 180.f), 3u) << "after the last icon inserts at the end";
+
+    const std::vector<size_t> visualApps{0, 1, 2};
+    EXPECT_EQ(MenuBarAppDropIndex(visualApps, 0, 3), 0u);
+    EXPECT_EQ(MenuBarAppDropIndex(visualApps, 3, 3), 3u);
+    const std::vector<size_t> withoutFirst{1, 2};
+    EXPECT_EQ(MenuBarAppDropIndex(withoutFirst, 0, 3, 0), 0u) << "moving the first app onto its own leading edge is a no-op";
+    EXPECT_EQ(MenuBarAppDropIndex(withoutFirst, 1, 3, 0), 1u) << "the target is measured after removing the moving app";
+    EXPECT_EQ(MenuBarAppDropIndex(withoutFirst, 2, 3, 0), 2u) << "moving the first app after the last puts it at the final index";
+    const std::vector<size_t> withoutLast{0, 1};
+    EXPECT_EQ(MenuBarAppDropIndex(withoutLast, 0, 3, 2), 0u) << "moving the last app to the front uses index zero";
+}
+
+TEST(MenuBarInteractionTest, DropInsertionSkipsOtherInstancesOfTheMovingApp)
+{
+    const std::vector<size_t> visualAppsAfterLiftingOneSlot{0, 1, 1, 2};
+    EXPECT_EQ(MenuBarAppDropIndex(visualAppsAfterLiftingOneSlot, 0, 3, 0), 0u);
+    EXPECT_EQ(MenuBarAppDropIndex(visualAppsAfterLiftingOneSlot, 1, 3, 0), 0u)
+        << "a gap beside another instance of the same app does not invent a new position";
+    EXPECT_EQ(MenuBarAppDropIndex(visualAppsAfterLiftingOneSlot, 3, 3, 0), 1u);
+    EXPECT_EQ(MenuBarAppDropIndex(visualAppsAfterLiftingOneSlot, 4, 3, 0), 2u);
+    EXPECT_EQ(MenuBarAppDropIndex({}, 0, 2, 1), 1u) << "with no visible anchor, the moving pin keeps its old index";
+    const std::vector<size_t> onlySameAppInstances{1, 1};
+    EXPECT_EQ(MenuBarAppDropIndex(onlySameAppInstances, 0, 2, 1), 1u);
+    EXPECT_EQ(MenuBarAppDropIndex(onlySameAppInstances, 2, 2, 1), 1u);
+}
+
+TEST(MenuBarInteractionTest, ReorderMovesTheWholePinWithoutDuplicatingIt)
+{
+    std::vector<PinnedApp> apps(3);
+    apps[0].name = L"A";
+    apps[1].name = L"B";
+    apps[2].name = L"C";
+
+    ASSERT_TRUE(MoveMenuBarApp(apps, 0, 2));
+    EXPECT_EQ(apps[0].name, L"B");
+    EXPECT_EQ(apps[1].name, L"C");
+    EXPECT_EQ(apps[2].name, L"A");
+    ASSERT_TRUE(MoveMenuBarApp(apps, 2, 0));
+    EXPECT_EQ(apps[0].name, L"A");
+    EXPECT_EQ(apps[1].name, L"B");
+    EXPECT_EQ(apps[2].name, L"C");
+    EXPECT_FALSE(MoveMenuBarApp(apps, 3, 0)) << "a stale dragged index cannot mutate the settings";
+    EXPECT_FALSE(MoveMenuBarApp(apps, 0, 3)) << "the final index must name an existing app slot";
+}
+
+TEST(MenuBarInteractionTest, DragOverlayFollowsScreenPointerAndCancelHidesIt)
+{
+    MenuBarDragOverlay overlay(GetModuleHandleW(nullptr));
+    TrayIcon icon;
+    icon.image = std::make_shared<IconImage>(1, 1, std::vector<uint8_t>{255, 255, 255, 255});
+
+    overlay.Show(icon, POINT{-3000, -3000});
+    EXPECT_TRUE(overlay.Visible());
+    EXPECT_EQ(overlay.Center().x, -3000);
+    EXPECT_EQ(overlay.Center().y, -3000);
+    overlay.Move(POINT{-2980, -2990});
+    EXPECT_EQ(overlay.Center().x, -2980);
+    EXPECT_EQ(overlay.Center().y, -2990);
+    overlay.Drop(POINT{-2970, -2980});
+    overlay.Cancel();
+    EXPECT_FALSE(overlay.Visible());
+}
+
+TEST(MenuBarInteractionTest, ExternalDragShowsAInsertionHoleWithoutMovingSystemEntries)
+{
+    MenuBar bar(GetModuleHandleW(nullptr));
+    std::vector<PinnedApp> apps(3);
+    apps[0].name = L"A", apps[0].path = L"C:\\Apps\\A.exe";
+    apps[1].name = L"B", apps[1].path = L"C:\\Apps\\B.exe";
+    apps[2].name = L"C", apps[2].path = L"C:\\Apps\\C.exe";
+    MenuBarTestAccess::ConfigureApps(bar, apps);
+    MenuBarTestAccess::SetShownItemsAndRelayout(bar, {L"tray", L"clock"});
+
+    const POINT a = MenuBarTestAccess::ItemCenterScreen(bar, L"#app:0");
+    const POINT c = MenuBarTestAccess::ItemCenterScreen(bar, L"#app:2");
+    const RECT trayBefore = bar.EntryRect(L"#tray");
+    const RECT clockBefore = bar.EntryRect(L"#clock");
+
+    auto first = bar.TrackAppDrop(POINT{a.x - 8, a.y});
+    ASSERT_TRUE(first.has_value());
+    if (!first)
+        return;
+    EXPECT_EQ(first->appIndex, 0u);
+    EXPECT_TRUE(MenuBarTestAccess::HasItem(bar, L"#app-hole"));
+    EXPECT_EQ(MenuBarTestAccess::ItemCenterScreen(bar, L"#app-hole").x, a.x - 30);
+    EXPECT_EQ(MenuBarTestAccess::ItemCenterScreen(bar, L"#app:0").x, a.x) << "a leading hole extends into the free space on its left";
+    EXPECT_EQ(bar.EntryRect(L"#tray").left, trayBefore.left);
+    EXPECT_EQ(bar.EntryRect(L"#clock").left, clockBefore.left) << "system entries never join app reordering";
+
+    auto last = bar.TrackAppDrop(c);
+    ASSERT_TRUE(last.has_value());
+    if (!last)
+        return;
+    EXPECT_EQ(last->appIndex, 3u) << "the original icon midpoints remain stable while the hole is visible";
+    auto taken = bar.TakeAppDrop(c);
+    ASSERT_TRUE(taken.has_value());
+    if (!taken)
+        return;
+    EXPECT_EQ(taken->appIndex, 3u);
+    bar.Apply(true, MenuBarStyle::Light, {L"tray", L"clock"}, apps, false);
+    EXPECT_FALSE(MenuBarTestAccess::HasItem(bar, L"#app-hole"));
+}
+
+TEST(MenuBarInteractionTest, KeptAppsStayAsShortcutsUnlessRunningOnly)
+{
+    MenuBar bar(GetModuleHandleW(nullptr));
+    std::vector<PinnedApp> apps{{L"Notepad", L"C:\\Windows\\notepad.exe", L"", L""}};
+    std::wstring opened;
+    bar.onApp = [&](const PinnedApp& app) { opened = app.name; };
+    MenuBarTestAccess::ConfigureAppsWithoutTray(bar, apps, false);
+
+    EXPECT_EQ(MenuBarTestAccess::AppSlotCount(bar), 1u) << "a kept app without a tray icon still has its slot";
+    EXPECT_TRUE(MenuBarTestAccess::HasItem(bar, L"#app:0"));
+
+    const POINT app = MenuBarTestAccess::ItemCenterScreen(bar, L"#app:0");
+    const LPARAM lp = MenuBarTestAccess::ScreenToClientLParam(bar, app);
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_LBUTTONDOWN, MK_LBUTTON, lp);
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_LBUTTONUP, 0, lp);
+    EXPECT_EQ(opened, L"Notepad") << "clicking a kept app that is not running starts it";
+
+    MenuBarTestAccess::ApplyRunningOnly(bar, {L"clock"}, apps, true);
+    EXPECT_EQ(MenuBarTestAccess::AppSlotCount(bar), 0u);
+    EXPECT_FALSE(MenuBarTestAccess::HasItem(bar, L"#app:0")) << "running-only keeps no slot for an app without a tray icon";
+}
+
+TEST(MenuBarInteractionTest, DraggingKeptAppReordersOnReleaseWithoutClicking)
+{
+    MenuBar bar(GetModuleHandleW(nullptr));
+    std::vector<PinnedApp> apps(3);
+    apps[0].name = L"A", apps[0].path = L"C:\\Apps\\A.exe";
+    apps[1].name = L"B", apps[1].path = L"C:\\Apps\\B.exe";
+    apps[2].name = L"C", apps[2].path = L"C:\\Apps\\C.exe";
+    MenuBarTestAccess::ConfigureApps(bar, apps);
+
+    int clicks = 0, reorders = 0;
+    size_t from = 99, to = 99;
+    bar.onTrayClick = [&](const TrayIcon&, RECT, bool) { ++clicks; };
+    bar.onAppReorder = [&](size_t source, size_t target) {
+        ++reorders;
+        from = source, to = target;
+        std::vector<PinnedApp> next = apps;
+        MoveMenuBarApp(next, source, target);
+        bar.Apply(true, MenuBarStyle::Light, {}, next, false);
+        return true;
+    };
+
+    const POINT a = MenuBarTestAccess::ItemCenterScreen(bar, L"#app:0");
+    const POINT c = MenuBarTestAccess::ItemCenterScreen(bar, L"#app:2");
+    const LPARAM down = MenuBarTestAccess::ScreenToClientLParam(bar, a);
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_LBUTTONDOWN, MK_LBUTTON, down);
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_MOUSEMOVE, MK_LBUTTON, MenuBarTestAccess::ScreenToClientLParam(bar, c));
+    EXPECT_TRUE(MenuBarTestAccess::HasItem(bar, L"#app-hole"));
+    EXPECT_FALSE(MenuBarTestAccess::HasItem(bar, L"#app:0")) << "the lifted icon is represented by the ghost, not painted twice";
+    EXPECT_EQ(reorders, 0);
+
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_LBUTTONUP, 0, MenuBarTestAccess::ScreenToClientLParam(bar, c));
+    EXPECT_EQ(reorders, 1);
+    EXPECT_EQ(from, 0u);
+    EXPECT_EQ(to, 2u);
+    EXPECT_EQ(clicks, 0);
+    EXPECT_EQ(MenuBarTestAccess::AppOrder(bar), (std::vector<std::wstring>{L"B", L"C", L"A"}));
+    EXPECT_FALSE(MenuBarTestAccess::HasItem(bar, L"#app-hole"));
+    EXPECT_EQ(GetCapture(), nullptr);
+}
+
+TEST(MenuBarInteractionTest, SmallKeptAppMotionRemainsATrayClick)
+{
+    MenuBar bar(GetModuleHandleW(nullptr));
+    PinnedApp app;
+    app.name = L"A", app.path = L"C:\\Apps\\A.exe";
+    MenuBarTestAccess::ConfigureApps(bar, {app});
+
+    int clicks = 0, reorders = 0;
+    bar.onTrayClick = [&](const TrayIcon&, RECT, bool right) { clicks += right ? 0 : 1; };
+    bar.onAppReorder = [&](size_t, size_t) {
+        ++reorders;
+        return true;
+    };
+    const POINT a = MenuBarTestAccess::ItemCenterScreen(bar, L"#app:0");
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_LBUTTONDOWN, MK_LBUTTON, MenuBarTestAccess::ScreenToClientLParam(bar, a));
+    const POINT nearby{a.x + 2, a.y + 2};
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_MOUSEMOVE, MK_LBUTTON, MenuBarTestAccess::ScreenToClientLParam(bar, nearby));
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_LBUTTONUP, 0, MenuBarTestAccess::ScreenToClientLParam(bar, nearby));
+
+    EXPECT_EQ(clicks, 1);
+    EXPECT_EQ(reorders, 0);
+    EXPECT_FALSE(MenuBarTestAccess::HasItem(bar, L"#app-hole"));
+}
+
+TEST(MenuBarInteractionTest, TrayChangeDuringAppDragCancelsGhostAndCapture)
+{
+    MenuBar bar(GetModuleHandleW(nullptr));
+    std::vector<PinnedApp> apps(3);
+    apps[0].name = L"A", apps[0].path = L"C:\\Apps\\A.exe";
+    apps[1].name = L"B", apps[1].path = L"C:\\Apps\\B.exe";
+    apps[2].name = L"C", apps[2].path = L"C:\\Apps\\C.exe";
+    MenuBarTestAccess::ConfigureApps(bar, apps);
+    int reorders = 0, clicks = 0;
+    bar.onAppReorder = [&](size_t, size_t) {
+        ++reorders;
+        return true;
+    };
+    bar.onTrayClick = [&](const TrayIcon&, RECT, bool) { ++clicks; };
+
+    const POINT a = MenuBarTestAccess::ItemCenterScreen(bar, L"#app:0");
+    const POINT c = MenuBarTestAccess::ItemCenterScreen(bar, L"#app:2");
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_LBUTTONDOWN, MK_LBUTTON, MenuBarTestAccess::ScreenToClientLParam(bar, a));
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_MOUSEMOVE, MK_LBUTTON, MenuBarTestAccess::ScreenToClientLParam(bar, c));
+    ASSERT_TRUE(SharedMenuBarDragOverlay().Following());
+
+    bar.trayIconsFor = [](const std::wstring& exe, const std::wstring&) {
+        std::vector<std::shared_ptr<const TrayIcon>> icons;
+        if (exe == L"C:\\Apps\\A.exe")
+            return icons;
+        auto icon = std::make_shared<TrayIcon>();
+        icon->exe = exe;
+        icon->recordId = L"test:" + exe;
+        icons.push_back(std::move(icon));
+        return icons;
+    };
+    bar.TrayChanged();
+    EXPECT_FALSE(SharedMenuBarDragOverlay().Visible()) << "a vanished source icon cannot leave a stranded drag layer";
+    EXPECT_EQ(GetCapture(), nullptr);
+    EXPECT_FALSE(MenuBarTestAccess::HasItem(bar, L"#app-hole"));
+
+    SendMessageW(MenuBarTestAccess::Hwnd(bar), WM_LBUTTONUP, 0, MenuBarTestAccess::ScreenToClientLParam(bar, c));
+    EXPECT_EQ(reorders, 0);
+    EXPECT_EQ(clicks, 0);
+}
+
+TEST(MenuBarInteractionTest, KeptAppsShowOnlyWhileTheirTrayIconsExist)
+{
+    MenuBar bar(GetModuleHandleW(nullptr));
+    std::shared_ptr<const TrayIcon> live;
+    bar.trayIconsFor = [&](const std::wstring&, const std::wstring&) {
+        std::vector<std::shared_ptr<const TrayIcon>> icons;
+        if (live)
+            icons.push_back(live);
+        return icons;
+    };
+
+    PinnedApp app;
+    app.name = L"Chat";
+    app.path = L"C:\\Apps\\Chat.exe";
+    bar.Apply(false, MenuBarStyle::Light, {}, {app}, false, MenuBarVisibility{}, true);
+    EXPECT_EQ(MenuBarTestAccess::AppSlotCount(bar), 0u) << "a pin without a running tray icon has no menu bar slot";
+
+    auto icon = std::make_shared<TrayIcon>();
+    icon->exe = app.path;
+    icon->tip = L"Chat";
+    live = icon;
+    bar.TrayChanged();
+    EXPECT_EQ(MenuBarTestAccess::AppSlotCount(bar), 1u) << "the live tray icon appears without changing the pin";
+
+    live.reset();
+    bar.TrayChanged();
+    EXPECT_EQ(MenuBarTestAccess::AppSlotCount(bar), 0u) << "the menu bar slot disappears when the tray icon exits";
+
+    live = icon;
+    bar.TrayChanged();
+    EXPECT_EQ(MenuBarTestAccess::AppSlotCount(bar), 1u) << "the same pin is restored when its tray icon returns";
+}
+
+TEST(MenuBarInteractionTest, ExternalDropInsertsAtTheChosenPinIndex)
+{
+    std::vector<PinnedApp> apps(2);
+    apps[0].name = L"A", apps[0].path = L"C:\\Apps\\A.exe";
+    apps[1].name = L"B", apps[1].path = L"C:\\Apps\\B.exe";
+    PinnedApp pin;
+    pin.name = L"New", pin.path = L"C:\\Apps\\New.exe";
+
+    const auto identityOf = [](const PinnedApp& app) { return std::pair{app.path, std::wstring{}}; };
+    const std::pair identity{pin.path, std::wstring{}};
+    const MenuBarAppAnchor previous = identityOf(apps[0]), next = identityOf(apps[1]);
+    MenuBarInsertChange insert(pin, previous, next, identity);
+    insert.Apply(apps, identityOf);
+    EXPECT_EQ(insert.PersistedResult(), MenuBarAppInsertResult::Added);
+    ASSERT_EQ(apps.size(), 3u);
+    EXPECT_EQ(apps[0].name, L"A");
+    EXPECT_EQ(apps[1].name, L"New");
+    EXPECT_EQ(apps[2].name, L"B");
+
+    MenuBarInsertChange duplicate(pin, previous, next, identity);
+    duplicate.Apply(apps, identityOf);
+    EXPECT_EQ(duplicate.PersistedResult(), MenuBarAppInsertResult::Existing);
+    EXPECT_EQ(apps.size(), 3u) << "dropping an already kept app never duplicates it";
+
+    std::vector<PinnedApp> full(16);
+    MenuBarInsertChange fullBar(pin, std::nullopt, std::nullopt, identity);
+    fullBar.Apply(full, identityOf);
+    EXPECT_EQ(fullBar.PersistedResult(), MenuBarAppInsertResult::Full);
+    EXPECT_EQ(full.size(), 16u);
+}
+
+TEST(MenuBarInteractionTest, ReorderChangeMapsIdentitiesWhenSavedAndCurrentDiffer)
+{
+    const auto identityOf = [](const PinnedApp& app) { return std::pair{app.path, std::wstring{}}; };
+    std::vector<PinnedApp> saved(3), current(2);
+    saved[0].path = L"A", saved[1].path = L"B", saved[2].path = L"C";
+    current[0].path = L"B", current[1].path = L"C";
+
+    MenuBarReorderChange change({L"C", L""}, std::nullopt, std::pair{L"B", std::wstring{}});
+    change.Apply(saved, identityOf);
+    change.Apply(current, identityOf);
+
+    ASSERT_TRUE(change.Moved());
+    ASSERT_EQ(saved.size(), 3u);
+    EXPECT_EQ(saved[0].path, L"A");
+    EXPECT_EQ(saved[1].path, L"C") << "the numeric current index must not move B in the saved list";
+    EXPECT_EQ(saved[2].path, L"B");
+    ASSERT_EQ(current.size(), 2u);
+    EXPECT_EQ(current[0].path, L"C");
+    EXPECT_EQ(current[1].path, L"B");
+}
+
+TEST(MenuBarInteractionTest, InsertChangeKeepsPersistentResultSeparateFromCurrentPreview)
+{
+    const auto identityOf = [](const PinnedApp& app) { return std::pair{app.path, std::wstring{}}; };
+    PinnedApp pin;
+    pin.path = L"New";
+
+    std::vector<PinnedApp> saved(16), current;
+    MenuBarInsertChange fullOnDisk(pin, std::nullopt, std::nullopt, {L"New", L""});
+    fullOnDisk.Apply(saved, identityOf);
+    fullOnDisk.Apply(current, identityOf);
+    EXPECT_EQ(fullOnDisk.PersistedResult(), MenuBarAppInsertResult::Full);
+    EXPECT_TRUE(current.empty()) << "a later current=Added result must not overwrite saved=Full";
+
+    saved.clear();
+    current.resize(16);
+    MenuBarInsertChange addedOnDisk(pin, std::nullopt, std::nullopt, {L"New", L""});
+    addedOnDisk.Apply(saved, identityOf);
+    addedOnDisk.Apply(current, identityOf);
+    EXPECT_EQ(addedOnDisk.PersistedResult(), MenuBarAppInsertResult::Added);
+    ASSERT_EQ(saved.size(), 1u);
+    EXPECT_EQ(saved[0].path, L"New");
+    EXPECT_EQ(current.size(), 16u) << "a full unsaved preview remains unchanged without changing the persistent success result";
+}
+
+TEST(MenuBarInteractionTest, TrayPackageFamilySurvivesAumidResolutionFailure)
+{
+    const std::pair<std::wstring, std::wstring> resolved{L"c:\\apps\\chat.exe", L""};
+    const auto fallback = MenuBarIdentityWithPackageFamily(resolved, L"contoso.chat_abc123");
+    EXPECT_EQ(fallback.second, L"contoso.chat_abc123");
+    const std::pair<std::wstring, std::wstring> alreadyResolved{L"c:\\apps\\chat.exe", L"resolved.family_abc"};
+    EXPECT_EQ(MenuBarIdentityWithPackageFamily(alreadyResolved, L"other.family_abc").second, L"resolved.family_abc");
+}
+
+TEST(MenuBarInteractionTest, PackageFamilyDeduplicatesPinsWithDifferentExePresence)
+{
+    const std::pair<std::wstring, std::wstring> packageOnly{L"", L"contoso.chat_abc123"};
+    const std::pair<std::wstring, std::wstring> dragged{L"c:\\program files\\windowsapps\\contoso.chat_1.0.0.0_x64__abc123\\chat.exe", L"contoso.chat_abc123"};
+    const std::pair<std::wstring, std::wstring> otherPackage{L"", L"contoso.other_abc123"};
+
+    EXPECT_TRUE(SameMenuBarAppIdentity(packageOnly, dragged)) << "the package family matches even when only one pin has an exe";
+    EXPECT_TRUE(SameMenuBarAppIdentity(dragged, packageOnly)) << "duplicate detection is symmetric";
+    EXPECT_FALSE(SameMenuBarAppIdentity(packageOnly, otherPackage)) << "different packages remain distinct";
+}
+
 TEST(MenuBarInteractionTest, ResolveMenuBarDisplaysMatchesDockDisplayMode)
 {
     auto* m1 = reinterpret_cast<HMONITOR>(uintptr_t(1));
@@ -382,6 +821,117 @@ TEST(MenuBarInkTest, ReversingStatusFadeKeepsCurrentValueWithoutChangingPanelTim
     EXPECT_FALSE(status.Moving(60 + kStatusInkFadeMs));
     EXPECT_FLOAT_EQ(status.Value(60 + kStatusInkFadeMs), 0);
     EXPECT_TRUE(panel.Moving(60 + kStatusInkFadeMs));
+}
+
+TEST(MenuBarSlideTest, EaseOutSlideInFasterRetractAndInterruptibleMidFlight)
+{
+    MenuBarSlideState slide;
+    bool finishedHide = false;
+    const RECT seated{0, 0, 1920, 40};
+
+    // Slide in: 0 -> 1 over 240 ms with cubic Ease Out (front-loaded progress).
+    slide.BeginShow(100.0, true);
+    EXPECT_TRUE(slide.Step(100.0, finishedHide));
+    EXPECT_FALSE(finishedHide);
+    EXPECT_FLOAT_EQ(slide.value, 0.f);
+    {
+        // Acrylic with no monitor above: rigid HWND parked fully above seated.top, content locked.
+        const auto acrylic = slide.Frame(seated, false, false);
+        EXPECT_EQ(acrylic.windowRect.top, -40);
+        EXPECT_EQ(acrylic.windowRect.bottom, 0);
+        EXPECT_EQ(acrylic.contentOffsetPx, 0);
+        EXPECT_FLOAT_EQ(acrylic.contentAlpha, 1.f);
+        EXPECT_FALSE(acrylic.reserveFullBuffer);
+
+        // Acrylic with a stacked monitor above: stays pinned to seated.top so it never bleeds upward.
+        const auto stacked = slide.Frame(seated, false, true);
+        EXPECT_EQ(stacked.windowRect.top, 0);
+        EXPECT_EQ(stacked.windowRect.bottom, 1);
+        EXPECT_EQ(stacked.contentOffsetPx, -40);
+        EXPECT_FLOAT_EQ(stacked.contentAlpha, 1.f);
+        EXPECT_TRUE(stacked.reserveFullBuffer);
+
+        // Transparent: HWND stays seated for backdrop ink sampling, content slides + fades in D2D.
+        const auto transparent = slide.Frame(seated, true, false);
+        EXPECT_EQ(transparent.windowRect.top, 0);
+        EXPECT_EQ(transparent.windowRect.bottom, 40);
+        EXPECT_EQ(transparent.contentOffsetPx, -40);
+        EXPECT_FLOAT_EQ(transparent.contentAlpha, 0.f);
+        EXPECT_FALSE(transparent.reserveFullBuffer);
+    }
+
+    EXPECT_TRUE(slide.Step(220.0, finishedHide)); // halfway in time: EaseOut(0.5) = 0.875 -> -5 px
+    EXPECT_FALSE(finishedHide);
+    EXPECT_NEAR(slide.value, 0.875f, 1e-4f);
+    {
+        const auto acrylic = slide.Frame(seated, false, false);
+        EXPECT_EQ(acrylic.windowRect.top, -5);
+        EXPECT_EQ(acrylic.windowRect.bottom, 35);
+        EXPECT_EQ(acrylic.contentOffsetPx, 0);
+        EXPECT_FLOAT_EQ(acrylic.contentAlpha, 1.f);
+
+        const auto stacked = slide.Frame(seated, false, true);
+        EXPECT_EQ(stacked.windowRect.top, 0);
+        EXPECT_EQ(stacked.windowRect.bottom, 35);
+        EXPECT_EQ(stacked.contentOffsetPx, -5);
+    }
+
+    EXPECT_FALSE(slide.Step(340.0, finishedHide));
+    EXPECT_FALSE(finishedHide);
+    EXPECT_FLOAT_EQ(slide.value, 1.f);
+    {
+        const auto settled = slide.Frame(seated, false, true);
+        EXPECT_EQ(settled.windowRect.top, 0);
+        EXPECT_EQ(settled.windowRect.bottom, 40);
+        EXPECT_EQ(settled.contentOffsetPx, 0);
+        EXPECT_FLOAT_EQ(settled.contentAlpha, 1.f);
+        EXPECT_FALSE(settled.reserveFullBuffer);
+    }
+
+    // Retract: faster 160 ms Ease Out; interrupt mid-flight and reverse continuously without jumping.
+    slide.BeginHide(500.0);
+    EXPECT_TRUE(slide.Step(540.0, finishedHide)); // u = 0.25 -> 1 - EaseOut(0.25) = 0.421875
+    EXPECT_FALSE(finishedHide);
+    const float midRetract = slide.value;
+    EXPECT_NEAR(midRetract, 0.421875f, 1e-4f);
+
+    slide.BeginShow(540.0, true);
+    EXPECT_TRUE(slide.Step(540.0, finishedHide));
+    EXPECT_FLOAT_EQ(slide.value, midRetract); // continuous position at reversal
+    EXPECT_TRUE(slide.Step(660.0, finishedHide));
+    EXPECT_GT(slide.value, midRetract);
+    EXPECT_FALSE(slide.Step(780.0, finishedHide));
+    EXPECT_FLOAT_EQ(slide.value, 1.f);
+
+    // Full retract completes and signals finishedHide.
+    slide.BeginHide(1000.0);
+    EXPECT_FALSE(slide.Step(1160.0, finishedHide));
+    EXPECT_TRUE(finishedHide);
+    EXPECT_FLOAT_EQ(slide.value, 0.f);
+}
+
+TEST(MenuBarSlideTest, HasDisplayAboveDetectsOnlyStackedUpperMonitors)
+{
+    auto* primary = reinterpret_cast<HMONITOR>(static_cast<uintptr_t>(1));
+    auto* side = reinterpret_cast<HMONITOR>(static_cast<uintptr_t>(2));
+    auto* upper = reinterpret_cast<HMONITOR>(static_cast<uintptr_t>(3));
+    const RECT seated{0, 0, 1920, 40};
+
+    DisplayInfo dPrimary{};
+    dPrimary.monitor = primary;
+    dPrimary.bounds = RECT{0, 0, 1920, 1080};
+
+    DisplayInfo dSide{};
+    dSide.monitor = side;
+    dSide.bounds = RECT{1920, 0, 3840, 1080};
+
+    DisplayInfo dUpper{};
+    dUpper.monitor = upper;
+    dUpper.bounds = RECT{0, -1080, 1920, 0};
+
+    EXPECT_FALSE(HasDisplayAbove({dPrimary}, primary, seated));
+    EXPECT_FALSE(HasDisplayAbove({dPrimary, dSide}, primary, seated));
+    EXPECT_TRUE(HasDisplayAbove({dPrimary, dUpper}, primary, seated));
 }
 
 } // namespace atrium

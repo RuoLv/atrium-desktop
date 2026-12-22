@@ -16,8 +16,6 @@ namespace {
 
 constexpr DWORD kLiveUsnWaitMs = 30000;
 constexpr DWORD kQueryRemoveWaitMs = 4000;
-constexpr uint64_t kDirtySaveThreshold = 1000;
-constexpr ULONGLONG kPeriodicSaveMs = 5ULL * 60ULL * 1000ULL;
 constexpr ULONGLONG kEjectSuppressCooldownMs = 10000ULL;
 
 struct ScopedWinHandle {
@@ -78,12 +76,6 @@ std::string LowerAscii(std::string_view s)
     return out;
 }
 
-bool SameVolumeIdentity(const VolumeInfo& a, const VolumeInfo& b)
-{
-    return UpperDriveLetter(a.driveLetter) == UpperDriveLetter(b.driveLetter) && a.serialNumber == b.serialNumber && a.isNtfs == b.isNtfs &&
-           a.isRemovable == b.isRemovable && EqualsFolded(a.rootPath, b.rootPath);
-}
-
 bool RemovableNtfsHasActiveJournal(wchar_t driveLetter)
 {
     const ScopedWinHandle h(OpenNtfsVolumeRead(driveLetter, false));
@@ -94,6 +86,21 @@ bool RemovableNtfsHasActiveJournal(wchar_t driveLetter)
 }
 
 } // namespace
+
+bool SameVolumeIdentity(const VolumeInfo& a, const VolumeInfo& b)
+{
+    return UpperDriveLetter(a.driveLetter) == UpperDriveLetter(b.driveLetter) && a.serialNumber == b.serialNumber && a.isNtfs == b.isNtfs &&
+           a.isRemovable == b.isRemovable && CompareStringOrdinal(a.rootPath.c_str(), -1, b.rootPath.c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+
+bool ShouldSaveVolumeCache(uint64_t mutations, ULONGLONG elapsedMs, bool stopping)
+{
+    // Saving rewrites the entire volume and can itself produce USN events on the system drive.
+    // Bound both the replay work worth checkpointing and the frequency under sustained churn.
+    constexpr uint64_t kCheckpointChanges = 50000;
+    constexpr ULONGLONG kMinIntervalMs = 60ULL * 60 * 1000;
+    return stopping ? mutations != 0 : mutations >= kCheckpointChanges && elapsedMs >= kMinIntervalMs;
+}
 
 IndexerServiceConfig LoadIndexerServiceConfig(std::wstring_view cacheDir)
 {
@@ -608,15 +615,14 @@ uint64_t VolumeManager::ApplyUsnBatchLocked(ManagedVolume& vol, uint64_t journal
 
 void VolumeManager::FlushVolumeCacheIfDirty(ManagedVolume& vol, uint64_t& dirtyMutations, ULONGLONG& lastSaveTick, bool force) const
 {
-    if (!config_.useCache || config_.cacheDir.empty() || vol.info.isRemovable || dirtyMutations == 0)
+    if (!config_.useCache || config_.cacheDir.empty() || vol.info.isRemovable)
         return;
     const ULONGLONG now = GetTickCount64();
-    if (!force && dirtyMutations < kDirtySaveThreshold && (now - lastSaveTick) < kPeriodicSaveMs)
+    if (!ShouldSaveVolumeCache(dirtyMutations, now - lastSaveTick, force))
         return;
     std::shared_lock lock(vol.mutex);
-    if (!vol.ntfsStore.Empty())
-        SaveVolumeCache(vol.ntfsStore, CacheFilePath(config_.cacheDir, vol.info.serialNumber));
-    dirtyMutations = 0;
+    if (!vol.ntfsStore.Empty() && SaveVolumeCache(vol.ntfsStore, CacheFilePath(config_.cacheDir, vol.info.serialNumber)))
+        dirtyMutations = 0;
     lastSaveTick = now;
 }
 

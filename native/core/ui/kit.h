@@ -3,6 +3,8 @@
 // design tokens; every colour from the Theme by the control's State.
 #pragma once
 
+#include "ui/text_selection.h"
+
 #include "render/icon.h"
 #include "render/paint.h"
 #include "design_tokens.h"
@@ -36,6 +38,8 @@ class States {
 public:
     State Of(Canvas& c, const std::wstring& id, bool hovered, bool pressed = false);
     float Hover(Canvas& c, const std::wstring& id, bool on);
+    // A switch's position (0..1): starts settled at its initial state, then eases on change.
+    float Toggle(Canvas& c, const std::wstring& id, bool on);
     void Clear();
 
 private:
@@ -61,6 +65,7 @@ enum class Style {
     Accent, // the accent, its content white
     Raised,   // a white disc over a picture, its content dark
     OnAccent, // over an accent fill (a picked row): white 18%, 32% hovered, its content white
+    Destructive, // red, its content white: an in-place confirmation of what cannot be undone (DESIGN §9)
 };
 
 // Secondary text over the accent or a function colour: white 80%.
@@ -92,8 +97,13 @@ struct FieldText {
     bool centred = false;                  // the text centred (a name under a tile)
     bool password = false;                 // dots behind the text, with a trailing eye toggle
     bool reveal = false;                   // password: plain text shown
+    const TextSelection* selection = nullptr;
+    float scroll = 0;
+    std::optional<Icon> icon;        // overrides the leading icon when set
+    std::optional<bool> clearButton; // overrides whether the clear button shows when non-empty
 };
 struct FieldParts {
+    float origin = 0, scroll = 0;
     float caretX = 0;                  // where the caret stands (DIP), for the input method
     std::optional<D2D1_RECT_F> clear;  // the clear button, while there is text
     std::optional<D2D1_RECT_F> reveal; // the password visibility toggle

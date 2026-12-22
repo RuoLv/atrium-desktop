@@ -35,6 +35,14 @@ struct StageDesktopStowState {
     bool dragMoved = false;
     bool suppressUntilNewClick = false;
     POINT pressPos{};
+
+    // A strip click leaves the desktop in front until the selected windows land.
+    // Discard both a sampled press and any desktop dwell already started by its release.
+    void ConsumeStripClick()
+    {
+        *this = {};
+        suppressUntilNewClick = true;
+    }
 };
 
 inline bool StepStageDesktopStow(StageDesktopStowState& state, bool atDesktop, bool buttonDownNow, POINT cursorPos, int dragThresholdX, int dragThresholdY,

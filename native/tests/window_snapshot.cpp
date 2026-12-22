@@ -170,6 +170,18 @@ TEST(WindowSnapshotTest, SameSizeNonTightStride)
     }
 }
 
+TEST(WindowSnapshotTest, RoundedCornersPreserveOddFramesAndCroppedRows)
+{
+    constexpr int kW = 71, kH = 53, kStride = (kW + 2) * 4 + 1;
+    const auto frame = MakePatternBgra(kW + 2, kH, kStride);
+    const auto* src = frame.data() + 4;
+    for (float radius : {0.5f, 7.25f, 13.5f, 26.5f}) {
+        SCOPED_TRACE(radius);
+        const auto expected = LegacyReference(src, kW, kH, kStride, kW, kH, radius, false);
+        ExpectMatch(BuildWindowPictureFromBgra(src, kW, kH, kStride, kW, kH, radius, false), expected, "cropped frame");
+    }
+}
+
 TEST(WindowSnapshotTest, IntegerAndNonIntegerDownscale)
 {
     // 2. Integer downscale (128x96 -> 32x24, radius=6.f).

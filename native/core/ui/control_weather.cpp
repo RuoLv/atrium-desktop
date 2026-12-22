@@ -121,7 +121,7 @@ void ControlCenter::PaintNetwork(Canvas& c, const Theme& t, D2D1_RECT_F card)
     }
     float y = card.top + kHeader;
     if (!network_.linked) {
-        kit::EmptyState(c, t, D2D1::RectF(0, y, kW, y + kNetEmptyH), {Icon::World, Tr(L"No network available")});
+        kit::EmptyState(c, t, D2D1::RectF(0, y, kW, y + kNetEmptyH), {Icon::WorldOff, Tr(L"No network available")});
         y += kNetEmptyH;
     } else {
         const D2D1_COLOR_F track = t.track;

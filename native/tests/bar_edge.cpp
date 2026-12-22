@@ -163,6 +163,50 @@ TEST(BarEdgeTest, TopmostCoverPolicyIgnoresMenusAndOverlays)
         << "foreground caption-bit window without a system menu (Electron) is ignored";
 }
 
+TEST(BarEdgeTest, ExplorerSubmenuOnlyDisplacesTheBarWhileOverlapping)
+{
+    // A parent menu can fit above the bar while its New submenu extends into it.
+    WNDCLASSW cls{};
+    cls.hInstance = GetModuleHandleW(nullptr);
+    cls.lpfnWndProc = DefWindowProcW;
+    cls.lpszClassName = L"CabinetWClass";
+    ASSERT_NE(RegisterClassW(&cls), 0);
+    cls.lpszClassName = L"Microsoft.UI.Content.PopupWindowSiteBridge";
+    ASSERT_NE(RegisterClassW(&cls), 0);
+    HWND folder = CreateWindowExW(WS_EX_TOOLWINDOW, L"CabinetWClass", L"", WS_POPUP, -8000, 0, 640, 480, nullptr, nullptr, cls.hInstance, nullptr);
+    const auto popup = [&](int x, int y) {
+        return CreateWindowExW(WS_EX_NOACTIVATE, cls.lpszClassName, L"", WS_POPUP | WS_VISIBLE, x, y, 180, 200, folder, nullptr, cls.hInstance, nullptr);
+    };
+    HWND menu = popup(-8000, 200);
+    HWND submenu = popup(-7820, 260);
+    const RECT bar{-8000, 430, -7360, 480};
+    ExplorerFlyouts flyouts;
+    EXPECT_FALSE(flyouts.Show(menu, nullptr));
+    EXPECT_TRUE(flyouts.Show(menu, folder));
+    EXPECT_FALSE(flyouts.Overlaps(bar));
+    EXPECT_TRUE(flyouts.Show(submenu, folder));
+    EXPECT_TRUE(flyouts.Overlaps(bar));
+    EXPECT_FALSE(flyouts.Overlaps({0, 430, 640, 480}));
+    EXPECT_FALSE(flyouts.Show(submenu, folder));
+    SetWindowPos(submenu, nullptr, -7820, 100, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    EXPECT_TRUE(flyouts.Move(submenu));
+    EXPECT_FALSE(flyouts.Overlaps(bar));
+    SetWindowPos(submenu, nullptr, -7820, 260, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    EXPECT_TRUE(flyouts.Move(submenu));
+    EXPECT_TRUE(flyouts.Overlaps(bar));
+    ShowWindow(submenu, SW_HIDE);
+    EXPECT_TRUE(flyouts.Hide(submenu));
+    EXPECT_FALSE(flyouts.Overlaps(bar));
+    EXPECT_TRUE(flyouts.Overlaps({-8000, 300, -7360, 400}));
+    EXPECT_TRUE(flyouts.SetForeground(nullptr));
+    EXPECT_FALSE(flyouts.Overlaps({-8000, 300, -7360, 400}));
+    DestroyWindow(submenu);
+    DestroyWindow(menu);
+    DestroyWindow(folder);
+    UnregisterClassW(cls.lpszClassName, cls.hInstance);
+    UnregisterClassW(L"CabinetWClass", cls.hInstance);
+}
+
 TEST(BarEdgeTest, TopmostCoverPolicyPreservesNonMenuWindows)
 {
     // Non-menu windows must not be ignored.
@@ -538,5 +582,73 @@ TEST(BarEdgeTest, VisualItemEquality)
     TaskItem closedWindows = a;
     closedWindows.windows.clear();
     EXPECT_FALSE(AreBarItemListsVisuallyEqual({a}, {closedWindows}));
+
+    TaskItem pinnedRunning = a;
+    pinnedRunning.windows.clear();
+    pinnedRunning.running = true;
+    TaskItem pinnedStopped = pinnedRunning;
+    pinnedStopped.running = false;
+    EXPECT_FALSE(AreBarItemListsVisuallyEqual({pinnedRunning}, {pinnedStopped})) << "a running dot change requires relayout";
+}
+
+TEST(BarEdgeTest, ClampZoomedDodgeBoundsHandlesOverhangAndMultiMonitorBleed)
+{
+    const RECT mon{0, 0, 1920, 1080};
+    constexpr LONG kPad = 10; // 100% DPI: SM_CXSIZEFRAME(4) + SM_CXPADDEDBORDER(4) + 2
+
+    // Margin=0 bottom taskbar (barReserve=true): WM_NCCALCSIZE=0 maximized window retains 8px border.
+    const RECT workM0{0, 0, 1920, 1020};
+    const RECT barZoneM0{549, 1020, 1370, 1080};
+    const RECT ncCalc0M0{-8, -8, 1928, 1028};
+    const RECT trimmedM0 = ClampZoomedDodgeBounds(ncCalc0M0, workM0, mon, true, kPad, kPad);
+    EXPECT_TRUE(Same(trimmedM0, workM0));
+    EXPECT_FALSE(WindowOverlapsBar(trimmedM0, barZoneM0));
+
+    // Margin=4 bottom taskbar: 8px border would also breach the 4px gap without clamping.
+    const RECT workM4{0, 0, 1920, 1012};
+    const RECT barZoneM4{549, 1016, 1370, 1080};
+    const RECT trimmedM4 = ClampZoomedDodgeBounds(RECT{-8, -8, 1928, 1020}, workM4, mon, true, kPad, kPad);
+    EXPECT_TRUE(Same(trimmedM4, workM4));
+    EXPECT_FALSE(WindowOverlapsBar(trimmedM4, barZoneM4));
+
+    // 24px top MenuBar (always 0 margin) + unreserved bottom bar: MenuBar stays visible, bottom bar dodges.
+    const RECT workMenuOnly{0, 24, 1920, 1080};
+    const RECT menuBarRect{0, 0, 1920, 24};
+    const RECT bottomZone{549, 1008, 1370, 1080};
+    const RECT trimmedMenu = ClampZoomedDodgeBounds(RECT{-8, 16, 1928, 1088}, workMenuOnly, mon, true, kPad, kPad);
+    EXPECT_TRUE(Same(trimmedMenu, workMenuOnly));
+    EXPECT_FALSE(WindowOverlapsBar(trimmedMenu, menuBarRect));
+    EXPECT_TRUE(WindowOverlapsBar(trimmedMenu, bottomZone));
+
+    // Full-monitor WS_POPUP maximized window (e.g. Adobe OWL / F11) ignores rcWork:
+    // trims only the -7..+7px off-monitor overhang so it still dodges on its own display
+    // while never bleeding onto neighboring displays.
+    const RECT workReserved{0, 24, 1920, 996};
+    const RECT leftMonRightBar{-60, 200, 0, 880};
+    const RECT rightMonMenuBar{1920, 0, 3840, 24};
+    const RECT trimmedPopup = ClampZoomedDodgeBounds(RECT{-7, -7, 1927, 1087}, workReserved, mon, true, kPad, kPad);
+    EXPECT_TRUE(Same(trimmedPopup, mon));
+    EXPECT_TRUE(WindowOverlapsBar(trimmedPopup, bottomZone));
+    EXPECT_TRUE(WindowOverlapsBar(trimmedPopup, menuBarRect));
+    EXPECT_FALSE(WindowOverlapsBar(trimmedPopup, leftMonRightBar));
+    EXPECT_FALSE(WindowOverlapsBar(trimmedPopup, rightMonMenuBar));
+
+    // Narrower maximized window (e.g. console) trims outer borders without widening right edge.
+    EXPECT_TRUE(Same(ClampZoomedDodgeBounds(RECT{-8, -8, 808, 1028}, workM0, mon, true, kPad, kPad), RECT{0, 0, 808, 1020}));
+
+    // Custom maximized window genuinely extending into the bottom bar stays untouched.
+    const RECT deepOverlap{0, 0, 1920, 1050};
+    EXPECT_TRUE(Same(ClampZoomedDodgeBounds(deepOverlap, workReserved, mon, true, kPad, kPad), deepOverlap));
+
+    // Spanning multi-monitor window and non-zoomed dragged windows remain untouched (1px dodge preserved).
+    const RECT spanning{0, 0, 3840, 1080};
+    EXPECT_TRUE(Same(ClampZoomedDodgeBounds(spanning, workReserved, mon, true, kPad, kPad), spanning));
+    const RECT dragged{500, 100, 1400, 1021};
+    EXPECT_TRUE(Same(ClampZoomedDodgeBounds(dragged, workM0, mon, false, kPad, kPad), dragged));
+    EXPECT_TRUE(WindowOverlapsBar(dragged, barZoneM0));
+
+    // Degenerate/negative inputs never crash or corrupt.
+    EXPECT_TRUE(Same(ClampZoomedDodgeBounds(ncCalc0M0, workM0, mon, true, -1, kPad), ncCalc0M0));
+    EXPECT_TRUE(Same(ClampZoomedDodgeBounds(RECT{100, 100, 50, 50}, workM0, mon, true, kPad, kPad), RECT{100, 100, 50, 50}));
 }
 } // namespace

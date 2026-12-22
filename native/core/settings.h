@@ -97,6 +97,7 @@ struct Settings {
     bool showNotifications = true;
     bool showDesktop = false;        // the Show Desktop slot at the bar's right end
     bool showRunning = true;
+    bool barCombine = true;          // an app's windows share its icon; off: each window has one (#503)
     bool launchpad = true;
     bool showLaunchpad = true;       // the Launchpad entry next to the start logo
     bool LaunchpadOnTaskbar() const { return launchpad && showLaunchpad; }
@@ -107,8 +108,24 @@ struct Settings {
     // Spotlight (ui/spotlight.h): a field that finds apps, Windows' settings, files and folders.
     bool spotlight = true;
     bool showSpotlight = true;
+    bool spotlightWsl = true; // search WSL home folders (and allow wsl:); off, WSL is never read
     bool SpotlightOnTaskbar() const { return spotlight && showSpotlight; }
     std::wstring spotlightShortcut = L"alt+space"; // alt+space | ctrl+space | off
+    // Sidebar: clipboard history, recent files and a temporary shelf at one screen edge.
+    bool sidebar = false;
+    bool sidebarOnLeft = false; // right edge by default; kept opposite Stage Manager while both are on
+    bool sidebarClipboard = true;
+    bool sidebarRecent = true;
+    bool sidebarShelf = true;
+    std::wstring sidebarShortcut = L"ctrl+alt+v"; // ctrl+alt+v | alt+v | off
+    std::wstring sidebarClipboardSource = L"system"; // system (Win+V history) | atrium (recorded by Atrium)
+    std::wstring sidebarClipboardLimit = L"200";     // 100 | 200 | 500 | 1000: the Atrium clipboard's entries
+    bool sidebarClipboardPaused = false;             // the Atrium clipboard records nothing while paused
+    std::wstring sidebarRecentLimit = L"100";        // 50 | 100 | 200
+    // The active icon pack: a folder under <data>\Icons whose pictures replace app icons on the Dock,
+    // in the start menu, in Launchpad, on the menu bar and on notification cards and the sound mixer
+    // (docs/ICON-PACKS.md). Empty: Windows' own icons.
+    std::wstring iconPack;
     bool showNowPlaying = true;      // the now-playing entry (visible while a player has a media session)
     bool nowPlayingShowPaused = true;
     std::wstring nowPlayingMotion = L"normal"; // off | subtle | normal | vivid
@@ -135,15 +152,19 @@ struct Settings {
     std::wstring statusStyle = L"ring"; // the status entry: ring (a ring round the Wi-Fi fan) | icons (network, volume, battery)
     // The menu bar at the top of the main display (ui/menu_bar.h), as macOS's: light | dark (acrylic) | transparent.
     bool menuBar = false;
+    std::wstring menuBarAutoHide = L"never"; // never | fullscreen | always: when it steps aside (as the taskbar's autoHide)
+    bool menuBarDodge = false;            // also step aside whenever a window overlaps the bar (never / fullscreen)
+    bool menuBarFullscreenHide = true;    // never mode: a full-screen app in front (a video, F11) steps it aside; games always do
     bool menuBarMonochrome = true; // single-colour app icons on the top bar only
     std::wstring menuBarStyle = L"light";
     std::vector<std::wstring> menuBarItems{std::begin(kMenuBarDefaultItems), std::end(kMenuBarDefaultItems)}; // shown on its right (kMenuBarItems)
     std::vector<PinnedApp> menuBarApps; // apps kept on the menu bar, left of its entries (max 16)
-    // The optional quota entry (menuBarItems "quota"): an endpoint polled every five seconds (GET,
+// The optional quota entry (menuBarItems "quota"): an endpoint polled every five seconds (GET,
     // Authorization: Bearer quotaToken, new-api-user: quotaUser), showing data.quota / 10000 Credits.
     std::wstring quotaUrl;
     std::wstring quotaToken;
     std::wstring quotaUser;
+    bool menuBarAppsRunningOnly = false; // true: a kept app's slot only while it has a live tray icon; false: always shows it as a shortcut
     std::vector<std::wstring> controlRows{L"wide:stage"}; // the control centre's optional modules in rows (control_rows.h)
     int controlButtonSize = 56; // a round button's diameter there, DIP (56, 64 or 72; its row is 72 tall)
     // One Dock, summoned at another display's bottom edge, as on macOS.

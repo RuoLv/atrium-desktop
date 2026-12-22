@@ -159,10 +159,23 @@ public sealed partial class MainWindow
     // The page's and the inspector's controls are the user controls'; their events come here.
     private void InitMenuBarPage()
     {
-        MainMenuBar.AddAppsButton.Click += OnAddMenuBarApps;
         MainMenuBar.MenuBarAppList.ItemsSource = _menuBarApps;
+        MainMenuBar.AddAppsButton.Click += OnAddMenuBarApps;
         MainMenuBar.MenuBarAppsDragCompleted += OnMenuBarAppsDragCompleted;
+        MainMenuBar.MenuBarRunningOnlyToggled += OnMenuBarRunningOnlyToggled;
         SideMenuBar.MenuBarSwitch.Toggled += OnMenuBarToggled;
+        foreach (var radio in new[] { SideMenuBar.MenuBarHideNever, SideMenuBar.MenuBarHideFullscreen, SideMenuBar.MenuBarHideAlways })
+            radio.Checked += OnMenuBarAutoHideChecked;
+        SideMenuBar.MenuBarDodge.Toggled += (_, _) =>
+        {
+            if (_loading) return;
+            Set(x => x.MenuBarDodge = SideMenuBar.MenuBarDodge.IsOn);
+        };
+        SideMenuBar.MenuBarFullscreenHide.Toggled += (_, _) =>
+        {
+            if (_loading) return;
+            Set(x => x.MenuBarFullscreenHide = SideMenuBar.MenuBarFullscreenHide.IsOn);
+        };
         SideMenuBar.MenuBarMonochrome.Toggled += (_, _) =>
         {
             if (_loading) return;
@@ -208,7 +221,17 @@ public sealed partial class MainWindow
             }
         }
         RefreshMenuBarApps();
+        MainMenuBar.MenuBarRunningOnlySwitch.IsOn = CurrentSettings.MenuBarAppsRunningOnly;
         SideMenuBar.MenuBarSwitch.IsOn = CurrentSettings.MenuBar;
+        (CurrentSettings.MenuBarAutoHide switch
+        {
+            "fullscreen" => SideMenuBar.MenuBarHideFullscreen,
+            "always" => SideMenuBar.MenuBarHideAlways,
+            _ => SideMenuBar.MenuBarHideNever,
+        }).IsChecked = true;
+        SideMenuBar.MenuBarDodge.IsOn = CurrentSettings.MenuBarDodge;
+        SideMenuBar.MenuBarFullscreenHide.IsOn = CurrentSettings.MenuBarFullscreenHide;
+        UpdateMenuBarVisibilityRows();
         SideMenuBar.MenuBarMonochrome.IsOn = CurrentSettings.MenuBarMonochrome;
         (CurrentSettings.MenuBarStyle switch
         {
@@ -280,12 +303,8 @@ public sealed partial class MainWindow
         SyncMenuBarApps();
     }
 
-    internal static bool SamePinnedAppIdentity(PinnedApp a, PinnedApp b) =>
-        string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(a.Aumid, b.Aumid, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(a.Args, b.Args, StringComparison.OrdinalIgnoreCase);
-
-    // Chosen in Launchpad, as apps are chosen for its categories; each once, at most MaxMenuBarApps.
+    // Add apps by hand, chosen in Launchpad (as the dock and Stage Manager do), alongside dragging a
+    // running app's tray icon onto the bar. Each app once, at most MaxMenuBarApps.
     private async void OnAddMenuBarApps(object sender, RoutedEventArgs e)
     {
         var button = (Button)sender;
@@ -308,6 +327,11 @@ public sealed partial class MainWindow
         if (added) SyncMenuBarApps();
     }
 
+    internal static bool SamePinnedAppIdentity(PinnedApp a, PinnedApp b) =>
+        string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.Aumid, b.Aumid, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.Args, b.Args, StringComparison.OrdinalIgnoreCase);
+
     // A feature's own “Show on the menu bar”, right under its “Show on the taskbar”: the tray, the input
     // method, the status and the time (MainWindow.xaml), now playing and Spotlight (MainWindow.Extras.cs).
     private ToggleTile MenuBarToggle(string id)
@@ -327,6 +351,25 @@ public sealed partial class MainWindow
         new[] { TrayMenuBarSwitch, ImeMenuBarSwitch, StatusMenuBarSwitch, ClockMenuBarSwitch, _npMenuBarSwitch, _spMenuBarSwitch }.OfType<ToggleTile>();
 
     private void OnMenuBarToggled(object s, RoutedEventArgs e) => Set(x => x.MenuBar = SideMenuBar.MenuBarSwitch.IsOn);
+
+    // The show mode, as the taskbar's: dodge also applies to never/fullscreen, "Hide for full-screen apps" only to never.
+    private void OnMenuBarAutoHideChecked(object s, RoutedEventArgs e)
+    {
+        if (_loading || s is not RadioButton { Tag: string tag }) return;
+        Set(x => x.MenuBarAutoHide = tag);
+        UpdateMenuBarVisibilityRows();
+    }
+
+    private void UpdateMenuBarVisibilityRows()
+    {
+        string mode = CurrentSettings.MenuBarAutoHide;
+        SideMenuBar.MenuBarDodge.Visibility = mode != "always" ? Visibility.Visible : Visibility.Collapsed;
+        SideMenuBar.MenuBarFullscreenHide.Visibility = mode == "never" ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // Off (the default): a pinned app stays on the menu bar as a shortcut; on: only while it runs.
+    private void OnMenuBarRunningOnlyToggled(object s, RoutedEventArgs e) =>
+        Set(x => x.MenuBarAppsRunningOnly = MainMenuBar.MenuBarRunningOnlySwitch.IsOn);
 
     private void OnMenuBarStyleChecked(object s, RoutedEventArgs e)
     {
@@ -354,7 +397,7 @@ public sealed partial class MainWindow
         _ => Icon.ChevronDown,
     };
 
-    // The menu bar as MenuBar::Layout and PaintEntry draw it (DESIGN.md §11): contents two item paddings
+    // The menu bar as MenuBar::Layout and PaintEntry draw it (DESIGN.md §12): contents two item paddings
     // apart, marks in the 16 icon box (the battery in the 24 wide one), Body text on one baseline.
     private void RefreshMenuBarPreview()
     {

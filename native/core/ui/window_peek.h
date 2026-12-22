@@ -17,7 +17,7 @@ public:
     WindowPeek(const WindowPeek&) = delete;
     WindowPeek& operator=(const WindowPeek&) = delete;
 
-    // Shows `window` and fades the rest; a minimized window has no place to be shown in: nothing.
+    // A minimized window is previewed at its restore position without changing its state.
     void Show(HWND window);
     void Hide();
     HWND Window() const { return window_; }

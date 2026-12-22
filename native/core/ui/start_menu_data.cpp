@@ -3,6 +3,8 @@
 
 #include "localization.h"
 #include "log.h"
+#include "shell/app_catalog_rules.h"
+#include "shell/jump_list.h"
 #include "shell/system_search.h"
 #include "ui/start_menu_metrics.h"
 #include "ui/start_menu_sort.h"
@@ -15,8 +17,6 @@ namespace atrium {
 namespace {
 
 using namespace start_menu_detail;
-
-bool IsPath(const std::wstring& id) { return id.size() > 2 && id[1] == L':' && (id[2] == L'\\' || id[2] == L'/'); }
 
 // An app taken out of the arrangement: a tile of its own or one of a folder's
 // (a folder left empty goes with it).
@@ -41,6 +41,28 @@ std::optional<StartTile> Take(std::vector<StartTile>& tiles, const std::wstring&
             }
     }
     return std::nullopt;
+}
+
+bool ResolveCustomTile(const StartTile& t, const std::map<std::wstring, const CatalogApp*>& known, bool loaded, const std::map<std::wstring, bool>& pathExists,
+                       std::vector<std::wstring>& probePaths, CatalogApp& out)
+{
+    if (auto it = known.find(t.id); it != known.end()) {
+        out = *it->second;
+        return true;
+    }
+    const bool isPath = IsCatalogFilesystemPath(t.id);
+    const bool isRemote = isPath && IsRemotePath(t.id);
+    std::optional<bool> cached;
+    if (isPath && !isRemote) {
+        if (const auto it = pathExists.find(t.id); it != pathExists.end())
+            cached = it->second;
+        if (loaded && std::ranges::find(probePaths, t.id) == probePaths.end())
+            probePaths.push_back(t.id);
+    }
+    if (ClassifyUnresolvedCustomTile(t.id, loaded, isRemote, cached) == CustomTileDisposition::Drop)
+        return false;
+    out = CatalogApp{t.name.empty() ? t.id : t.name, t.id, {}, {}, {}};
+    return true;
 }
 
 } // namespace
@@ -110,21 +132,11 @@ void StartMenu::BuildDefaultTiles()
 void StartMenu::BuildCustomTiles(const std::map<std::wstring, const CatalogApp*>& known)
 {
     const bool loaded = catalog_.Loaded();
-    auto resolve = [&](const StartTile& t, CatalogApp& out) {
-        if (auto it = known.find(t.id); it != known.end()) {
-            out = *it->second;
-            return true;
-        }
-        if (loaded && !t.id.starts_with(L"::{") && (!IsPath(t.id) || GetFileAttributesW(t.id.c_str()) == INVALID_FILE_ATTRIBUTES))
-            return false;
-        out = CatalogApp{t.name.empty() ? t.id : t.name, t.id, {}, {}, {}};
-        return true;
-    };
     for (const StartTile& t : layout_.tiles) {
         Tile tile{t.id, t.name, {}, {}, t.Folder()};
         if (tile.folder) {
             for (const StartTile& a : t.apps)
-                if (CatalogApp app; resolve(a, app)) {
+                if (CatalogApp app; ResolveCustomTile(a, known, loaded, customPathExists_, customTilePaths_, app)) {
                     if (!a.alias.empty())
                         app.name = a.alias;
                     tile.apps.push_back(std::move(app));
@@ -132,7 +144,7 @@ void StartMenu::BuildCustomTiles(const std::map<std::wstring, const CatalogApp*>
             if (tile.apps.empty())
                 continue;
         } else {
-            if (!resolve(t, tile.app))
+            if (!ResolveCustomTile(t, known, loaded, customPathExists_, customTilePaths_, tile.app))
                 continue;
             tile.name = t.alias.empty() ? tile.app.name : t.alias;
         }
@@ -140,7 +152,7 @@ void StartMenu::BuildCustomTiles(const std::map<std::wstring, const CatalogApp*>
     }
 }
 
-void StartMenu::Rebuild()
+void StartMenu::Rebuild(bool probeCustomPaths)
 {
     const std::wstring openKey = folder_ >= 0 && folder_ < int(tiles_.size()) ? tiles_[size_t(folder_)].key : L"";
     std::map<std::wstring, const CatalogApp*> known;
@@ -150,10 +162,13 @@ void StartMenu::Rebuild()
         known.emplace(a.id, &a);
     SyncWindowsPins();
     tiles_.clear();
+    customTilePaths_.clear();
     if (!layout_.custom)
         BuildDefaultTiles();
     else
         BuildCustomTiles(known);
+    if (probeCustomPaths)
+        QueueCustomPathProbe();
     std::vector<std::wstring> ids;
     for (const Tile& t : tiles_) {
         // A folder's apps are read ahead with the tiles': opening it must find them there.

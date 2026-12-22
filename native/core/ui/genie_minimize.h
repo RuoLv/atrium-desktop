@@ -102,9 +102,11 @@ public:
     void SetEnabled(bool on);
     void SetTiming(double flightMs, double dissolveMs);
     void Minimizing(HWND window); // EVENT_SYSTEM_MINIMIZESTART
-    void Foreground() // EVENT_SYSTEM_FOREGROUND: the new front window held at once, not on the next watch
+    void Foreground(HWND window)
     {
-        if (enabled_)
+        // An owned form can briefly activate its owner just before MINIMIZESTART.
+        // Rechecking the same task here would discard its picture mid-minimize.
+        if (enabled_ && window != front_)
             Watch();
     }
     // The bar's click (TaskModel::SetWindowSteps): `minimize` runs once a fresh picture of the window is at
@@ -163,8 +165,9 @@ private:
     void Watch();                                              // kWatchTimer: the window in front, its picture, its animations
     HWND ResolveWatchTarget() const;
     void PruneWatchMeta(HWND root);
+    bool CachePicture(WindowSnapshots::Result& result);
     void Release(HWND window, bool restoreTransitions = true); // its own animations back (unless another owner took it)
-    void Hold(HWND window);                                    // its own animations off
+    void Hold(HWND window, RECT target);                       // its own animations off
     void AcquireTransitions(HWND window);
     void ReleaseTransitions(HWND window, bool restoreAttribute);
     std::optional<CachedPictureHit> LookupCachedPicture(HWND window);
@@ -204,6 +207,7 @@ private:
     bool enabled_ = false;
     HWINEVENTHOOK hook_ = nullptr, fgHook_ = nullptr;
     HWND front_ = nullptr, held_ = nullptr; // the window in front; the one whose animations are off
+    RECT heldTarget_{}; // last taskbar position before an app hides its form to minimize
     ULONGLONG frontSince_ = 0;
     WindowPictureCache pictureCache_;
     std::unordered_map<HWND, PictureMeta> pictureMeta_;

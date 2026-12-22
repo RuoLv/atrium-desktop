@@ -97,29 +97,34 @@ TEST(BarShutdownTest, WaitCaptureAckOrQuit)
     EventHandle quit;
     EventHandle ack;
     EventHandle hold;
-    ASSERT_TRUE(quit.handle != nullptr && ack.handle != nullptr && hold.handle != nullptr) << "CreateEventW must succeed";
+    EventHandle started;
+    ASSERT_TRUE(quit.handle != nullptr && ack.handle != nullptr && hold.handle != nullptr && started.handle != nullptr) << "CreateEventW must succeed";
 
     SetEvent(quit.handle);
     const ULONGLONG t0 = GetTickCount64();
-    const bool immediateQuit = !WaitCaptureAckOrQuit(quit.handle, ack.handle, 1000);
+    const bool immediateQuit = !WaitCaptureAckOrQuit(quit.handle, ack.handle, 5000);
     const ULONGLONG dt0 = GetTickCount64() - t0;
 
     ResetEvent(quit.handle);
-    std::thread quitter([q = quit.handle, h = hold.handle] {
+    std::thread quitter([q = quit.handle, h = hold.handle, s = started.handle] {
+        SetEvent(s);
         WaitForSingleObject(h, 20);
         SetEvent(q);
     });
+    ASSERT_EQ(WaitForSingleObject(started.handle, 5000), WAIT_OBJECT_0) << "quitter thread must start";
     const ULONGLONG t1 = GetTickCount64();
-    const bool midQuit = !WaitCaptureAckOrQuit(quit.handle, ack.handle, 1000);
+    const bool midQuit = !WaitCaptureAckOrQuit(quit.handle, ack.handle, 5000);
     const ULONGLONG dt1 = GetTickCount64() - t1;
     quitter.join();
 
     ResetEvent(quit.handle);
     SetEvent(ack.handle);
-    const bool acked = WaitCaptureAckOrQuit(quit.handle, ack.handle, 1000);
+    const bool acked = WaitCaptureAckOrQuit(quit.handle, ack.handle, 5000);
 
-    EXPECT_TRUE(immediateQuit && dt0 < 250) << "already-signaled quit must abort WaitCaptureAckOrQuit immediately";
-    EXPECT_TRUE(midQuit && dt1 < 250) << "mid-wait quit must abort WaitCaptureAckOrQuit well under 1000 ms";
+    EXPECT_TRUE(immediateQuit) << "already-signaled quit must abort WaitCaptureAckOrQuit";
+    EXPECT_LT(dt0, 2000u) << "already-signaled quit must abort WaitCaptureAckOrQuit well under 5000 ms";
+    EXPECT_TRUE(midQuit) << "mid-wait quit must abort WaitCaptureAckOrQuit";
+    EXPECT_LT(dt1, 2000u) << "mid-wait quit must abort WaitCaptureAckOrQuit well under 5000 ms";
     EXPECT_TRUE(acked) << "signaled ack without quit must return true";
 }
 

@@ -485,6 +485,18 @@ foreach ($rel in $native) {
     $codeLines = Get-NativeCodeLines $lines
     $coreRel = if ($rel.StartsWith('native/core/')) { $rel.Substring(12) } else { '' }
     $from = if ($coreRel.Contains('/')) { $coreRel.Split('/')[0] } else { '' }
+    # Production workers outlive the launching stack. Inspect across lines so
+    # wrapping the invocation doesn't hide an implicit reference capture.
+    if ($rel -match '^native/(core|indexer)/') {
+        $source = $codeLines -join "`n"
+        $thread = '\bstd::j?thread\s*(?:\w+\s*)?[({]'
+        $post = '(?:(?:\.|->)Post|\bQueueShellJob)\s*\(\s*(?:\{\s*\}\s*,\s*)?'
+        $worker = "(?:$thread|$post)\s*\[\s*&\s*(?=,|\])"
+        foreach ($hit in [regex]::Matches($source, $worker)) {
+            $lineNumber = 1 + [regex]::Matches($source.Substring(0, $hit.Index), "`n").Count
+            Fail "$($rel):$lineNumber" 'thread-capture' 'capture worker inputs by value or make the lifetime of each borrowed object explicit'
+        }
+    }
     $isCoreHeader = $coreRel -and $rel -match '\.h$'
     if ($rel -match '\.h$' -and $lines.Count -and $lines[0] -notmatch '^// ') { Fail "${rel}:1" 'header-comment' 'begin with what the header is for' }
     $ppStack = [System.Collections.Generic.List[string]]::new()
@@ -611,6 +623,64 @@ function Find-HeaderCycle([string]$u, [string[]]$stack) {
     $cycleState[$u] = 2
 }
 foreach ($h in ($headerEdges.Keys | Sort-Object)) { if (-not $cycleState.ContainsKey($h)) { Find-HeaderCycle $h @($h) } }
+
+# --- Icons: each master in the icon library's tables, drawn by its rules, generated, and named rightly in code --
+# In the generator's order: the file names, ordinal.
+$iconFiles = [string[]]@(Get-ChildItem (Join-Path $Root 'assets/icons') -Filter *.svg | ForEach-Object Name)
+[Array]::Sort($iconFiles, [StringComparer]::Ordinal)
+$iconNames = @($iconFiles | ForEach-Object { $_ -replace '\.svg$', '' })
+$iconEnum = [ordered]@{}
+foreach ($n in $iconNames) { $iconEnum[(($n -split '-' | ForEach-Object { $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1) }) -join '')] = $n }
+foreach ($doc in 'docs/ICONS.md', 'docs/ICONS_EN.md') {
+    $listed = @{}
+    foreach ($line in [IO.File]::ReadAllLines((Join-Path $Root $doc))) {
+        if ($line -match '^\| (`[^|]+) \|') { foreach ($m in [regex]::Matches($Matches[1], '`([a-z0-9-]+)`')) { $listed[$m.Groups[1].Value] = $true } }
+    }
+    foreach ($n in $iconNames) { if (-not $listed.ContainsKey($n)) { Fail "assets/icons/$n.svg" 'icon-meaning' "not in the meanings of $doc" } }
+    foreach ($n in $listed.Keys) { if ($iconNames -notcontains $n) { Fail $doc 'icon-meaning' "$n has no master in assets/icons" } }
+}
+foreach ($n in $iconNames) {
+    $rel = "assets/icons/$n.svg"
+    $text = [IO.File]::ReadAllText((Join-Path $Root $rel))
+    $svg = [regex]::Match($text, '<svg\b[^>]*>').Value
+    $attr = @{}
+    foreach ($m in [regex]::Matches($svg, '\s([\w:-]+)="([^"]*)"')) { $attr[$m.Groups[1].Value] = $m.Groups[2].Value }
+    if ($attr['width'] -ne '24' -or $attr['height'] -ne '24' -or $attr['viewBox'] -ne '0 0 24 24') {
+        Fail $rel 'icon-drawing' 'the 24 grid: width and height 24, viewBox 0 0 24 24'
+    }
+    if ($attr['fill'] -eq 'none') {
+        foreach ($want in @('stroke=currentColor', 'stroke-width=2', 'stroke-linecap=round', 'stroke-linejoin=round')) {
+            $k, $v = $want -split '='
+            if ($attr[$k] -ne $v) { Fail $rel 'icon-drawing' "an outline icon has $k=`"$v`"" }
+        }
+        if ($text -match 'stroke-width="(?!2")') { Fail $rel 'icon-drawing' 'one stroke, 2, for every path' }
+    } elseif ($n -notmatch '-filled$' -and $text -notmatch '<!-- Atrium:') {
+        Fail $rel 'icon-drawing' 'a solid icon is a -filled state, or says why in an Atrium: comment'
+    }
+}
+$iconGenerated = @(
+    @('settings/Atrium.Settings/IconData.cs', '(?s)public enum Icon\s*\{(.*?)\}'),
+    @('native/core/render/icon_data.h', '(?s)enum class Icon : uint8_t \{(.*?)\}')
+)
+foreach ($gen in $iconGenerated) {
+    $m = [regex]::Match([IO.File]::ReadAllText((Join-Path $Root $gen[0])), $gen[1])
+    $names = @([regex]::Matches($m.Groups[1].Value, '(\w+),') | ForEach-Object { $_.Groups[1].Value })
+    if (($names -join ',') -ne (@($iconEnum.Keys) -join ',')) {
+        Fail $gen[0] 'icon-generated' 'out of step with assets/icons: run python3 tools/generate-icons.py'
+    }
+}
+$iconUsers = $files | Where-Object {
+    $_ -match '^(native/core|native/tests|settings/Atrium\.Settings)/.*\.(cpp|h|cs|xaml)$' -and $_ -notmatch '(icon_data\.h|IconData\.cs)$'
+}
+foreach ($rel in $iconUsers) {
+    $lines = [IO.File]::ReadAllLines((Join-Path $Root $rel))
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        foreach ($m in [regex]::Matches($lines[$i], '(?<![\w.])Icon(?:::|\.)([A-Z]\w*)|\bIcon="([A-Z]\w*)"')) {
+            $name = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+            if (-not $iconEnum.Contains($name)) { Fail "${rel}:$($i + 1)" 'icon-name' "no icon $name in assets/icons" }
+        }
+    }
+}
 
 # --- One version: the native project, the settings app, manifests and resource file ----------------------------
 $versionChecks = @(

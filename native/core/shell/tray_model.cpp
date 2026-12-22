@@ -352,6 +352,33 @@ void LogTrayRefresh(bool changed, size_t iconCount, int recognised, bool ordered
         Log(L"tray: slow unchanged refresh totalMs=%llu uiaMs=%llu", elapsedMs, readMs);
 }
 
+bool ExplorerRecordIsLive(const TrayIcon& icon)
+{
+    uint32_t pid = 0;
+    uint64_t hwnd = 0, uid = 0;
+    if (!tray::ParseExplorerRecordId(icon.recordId, pid, hwnd, uid) || !hwnd)
+        return true;
+    const HWND w = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd));
+    if (!IsWindow(w))
+        return false;
+    DWORD owner = 0;
+    GetWindowThreadProcessId(w, &owner);
+    return pid == 0 || owner == 0 || owner == pid;
+}
+
+bool ExplorerRecordMatchesHosted(const TrayIcon& icon, const HostIcon& gone)
+{
+    if (gone.key.starts_with(L"guid:"))
+        return icon.recordId == gone.key;
+    uint32_t pid = 0;
+    uint64_t hwnd = 0, uid = 0;
+    if (!tray::ParseExplorerRecordId(icon.recordId, pid, hwnd, uid))
+        return false;
+    if (gone.hwnd && hwnd == static_cast<uint64_t>(reinterpret_cast<uintptr_t>(gone.hwnd)) && uid == gone.uid)
+        return true;
+    return gone.pid != 0 && pid == gone.pid && !gone.exe.empty() && icon.exe == gone.exe;
+}
+
 std::vector<TrayIcon> MergeSnapshotIcons(const std::vector<TrayIcon>& explorer, std::vector<HostIcon>& hosted, const std::map<std::wstring, size_t>& order,
                                          const HostNameMap& names, std::vector<std::wstring>& missingMetaExes, InkCache& ink, InkCache& newInk)
 {
@@ -568,9 +595,9 @@ TrayModel::TrayModel(HWND notify, UINT msg, std::function<std::vector<PinnedApp>
       msg_(msg),
       appNames_(std::move(appNames)),
       stopEvent_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
-      snapshot_(std::make_shared<const std::vector<TrayIcon>>()),
-      thread_([this] { Worker(); })
+      snapshot_(std::make_shared<const std::vector<TrayIcon>>())
 {
+    thread_ = std::thread([this] { Worker(); });
 }
 
 TrayModel::~TrayModel()
@@ -580,9 +607,10 @@ TrayModel::~TrayModel()
         std::lock_guard g(mutex_);
         stop_ = true, std::swap(host, host_);
     }
+    host.reset();
     if (stopEvent_)
         SetEvent(stopEvent_);
-    cv_.notify_all(), host.reset();
+    cv_.notify_all();
     if (thread_.joinable())
         thread_.join();
     if (stopEvent_)
@@ -673,14 +701,24 @@ void TrayModel::RebuildSnapshot(bool forceNotify)
     }
     {
         std::lock_guard g(mutex_);
-        explorer = icons_;
         if (!agent && host_ && !host_->Yielded()) {
             hostedActive = true;
             hostPtr = host_.get(), hosted = host_->Icons();
         }
-        if (hostedActive)
+        if (hostedActive) {
+            // Drop stale Explorer entries: icons gone from the host, or whose window is dead.
+            for (const HostIcon& gone : lastHosted_)
+                if (std::ranges::none_of(hosted, [&](const HostIcon& h) { return h.key == gone.key; }))
+                    std::erase_if(icons_, [&](const TrayIcon& icon) { return ExplorerRecordMatchesHosted(icon, gone); });
+            std::erase_if(icons_, [](const TrayIcon& icon) { return !ExplorerRecordIsLive(icon); });
             order = windowsOrder_, names = hostNames_, ink = hostInk_;
+        }
+        explorer = icons_;
     }
+    if (hostedActive)
+        lastHosted_ = hosted;
+    else
+        lastHosted_.clear();
     std::vector<std::wstring> missingMetaExes;
     std::vector<TrayIcon> next = hostedActive ? MergeSnapshotIcons(explorer, hosted, order, names, missingMetaExes, ink, newInk) : std::move(explorer);
     bool changed = false;
@@ -793,6 +831,8 @@ void TrayModel::Worker()
         Job job;
         if (!DequeueWorkerJob(ws, job))
             break;
+        if (job.remote && DispatchRemote(job))
+            continue;
         if (job.resolveMeta) {
             RunMetaJob(job.metaExes);
             continue;

@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
+  - name: 常见问题与自查清单（提 Issue 前必看）
+    url: https://github.com/wynter-yaxley/atrium-desktop/blob/main/docs/FAQ.md
+    about: 隐藏逻辑、托盘/StartAllBack 冲突、图标文字自动变色、远程看不到 Atrium / 任务栏固定渲染壁纸、不注入 DLL 说明。
+  - name: FAQ & Self-Check Guide (Read before opening an issue)
+    url: https://github.com/wynter-yaxley/atrium-desktop/blob/main/docs/FAQ_EN.md
+    about: Auto-hide modes, tray & StartAllBack conflicts, adaptive ink colors, remote visibility / wallpaper-only glass, and non-DLL-injection policy.
   - name: Security issue
     url: https://docs.github.com/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability
     about: Please report vulnerabilities privately, see SECURITY.md.

@@ -1,6 +1,7 @@
-// The control centre's Wi-Fi and Bluetooth pages at work: a network's row opens (as on Windows'
+// The control centre's Wi-Fi, Bluetooth and VPN pages at work: a network's row opens (as on Windows'
 // quick settings) to join it, with its password when it has one, to disconnect or to forget it; an
-// audio device's row connects or disconnects it (shell/bluetooth_audio), the rest open Settings.
+// audio device's row connects or disconnects it (shell/bluetooth_audio), a VPN connection's row dials
+// or hangs it up (shell/vpn.h), the rest open Settings.
 #include "ui/control_center.h"
 
 #include "localization.h"
@@ -20,7 +21,40 @@ using control::kRowH;
 constexpr size_t kKeyMax = 64; // a WPA key's longest (64 hex digits)
 constexpr ULONGLONG kBluetoothPatience = 15000;
 
+const wchar_t* BluetoothFailureText(BluetoothOp op)
+{
+    switch (op) {
+    case BluetoothOp::Connect: return Tr(L"Couldn't connect");
+    case BluetoothOp::Disconnect: return Tr(L"Couldn't disconnect");
+    case BluetoothOp::Forget: return Tr(L"Couldn't forget device");
+    }
+    return Tr(L"Couldn't connect");
+}
+
 } // namespace
+
+bool BluetoothOpSettled(BluetoothOp op, const BluetoothDevice* current)
+{
+    switch (op) {
+    case BluetoothOp::Connect: return current != nullptr && current->connected;
+    case BluetoothOp::Disconnect: return current == nullptr || !current->connected;
+    case BluetoothOp::Forget: return current == nullptr;
+    }
+    return false;
+}
+
+void ControlCenter::SetBluetoothRadio(bool present, bool on)
+{
+    btRadioKnown_ = true;
+    if (radioWriteBusy_ || bluetoothIntent_)
+        return;
+    if (radios_.btPresent == present && radios_.btOn == on)
+        return;
+    radios_.btPresent = present;
+    radios_.btOn = on;
+    if (surface_.Visible() && (page_ == Page::Main || page_ == Page::Bluetooth))
+        surface_.Invalidate();
+}
 
 const WifiNetwork* ControlCenter::OpenNetwork() const
 {
@@ -196,6 +230,10 @@ bool ControlCenter::HandleKey(UINT m, WPARAM w)
             OpenWifiRow(wifiOpen_);
             return true;
         }
+        if (w == VK_ESCAPE && page_ == Page::Bluetooth && !btOpen_.empty()) {
+            OpenBluetoothRow(btOpen_);
+            return true;
+        }
         if (typing_ && w == VK_BACK)
             return true; // WM_CHAR follows
         if (w == VK_ESCAPE || (w == VK_BACK && page_ != Page::Main))
@@ -220,27 +258,95 @@ bool ControlCenter::HandleKey(UINT m, WPARAM w)
     return true;
 }
 
-void ControlCenter::ToggleBluetooth(size_t index)
+const BluetoothDevice* ControlCenter::OpenBluetoothDevice() const
 {
-    const BluetoothDevice d = devices_[index];
+    if (btOpen_.empty())
+        return nullptr;
+    const auto it = std::ranges::find_if(devices_, [&](const BluetoothDevice& d) { return d.name == btOpen_; });
+    return it == devices_.end() ? nullptr : &*it;
+}
+
+float ControlCenter::BtOpenH() const
+{
+    const BluetoothDevice* d = OpenBluetoothDevice();
+    if (!d)
+        return 0;
+    const bool hasError = !btError_.empty() && btFailed_ == d->name;
+    return kRowH + (hasError ? 20.f : 0.f);
+}
+
+void ControlCenter::OpenBluetoothRow(const std::wstring& name)
+{
+    if (name == btOpen_) {
+        btOpen_.clear();
+    } else {
+        btOpen_ = name;
+        listReveal_[size_t(List::Bluetooth)] = true;
+    }
+    btError_.clear();
+    btFailed_.clear();
+    surface_.Invalidate();
+}
+
+bool ControlCenter::ActivateBluetooth(const std::wstring& id)
+{
+    if (id.starts_with(L"bt:")) {
+        const size_t i = size_t(std::stoul(id.substr(3)));
+        if (i < devices_.size())
+            OpenBluetoothRow(devices_[i].name);
+        return true;
+    }
+    if (!id.starts_with(L"b:"))
+        return false;
+    const BluetoothDevice* d = OpenBluetoothDevice();
+    if (!d)
+        return true;
+    if (id == L"b:connect") {
+        RunBluetoothOp(*d, BluetoothOp::Connect);
+    } else if (id == L"b:disconnect") {
+        RunBluetoothOp(*d, BluetoothOp::Disconnect);
+    } else if (id == L"b:forget") {
+        RunBluetoothOp(*d, BluetoothOp::Forget);
+    } else if (id == L"b:settings") {
+        Close();
+        OpenUri(L"ms-settings:bluetooth");
+        return true;
+    }
+    surface_.Invalidate();
+    return true;
+}
+
+void ControlCenter::RunBluetoothOp(const BluetoothDevice& d, BluetoothOp op)
+{
     if (btBusy_.contains(d.name))
         return;
-    btBusy_[d.name] = {!d.connected, GetTickCount64()};
-    btFailed_.clear();
-    slowWorker_.Post({}, [this, d] {
-        const bool answered = ConnectBluetoothAudio(d.container, d.name, !d.connected);
-        PostResult(WM_CC_BT_DONE, [&] { btDone_.emplace_back(d.name, answered); });
+    btBusy_[d.name] = {op, GetTickCount64()};
+    if (btFailed_ == d.name) {
+        btFailed_.clear();
+        btError_.clear();
+    }
+    slowWorker_.Post({}, [this, d, op] {
+        bool ok = false;
+        if (op == BluetoothOp::Connect)
+            ok = ConnectBluetoothAudio(d.container, d.name, true);
+        else if (op == BluetoothOp::Disconnect)
+            ok = DisconnectBluetooth(d);
+        else
+            ok = ForgetBluetooth(d);
+        PostResult(WM_CC_BT_DONE, [&] { btDone_.push_back({d.name, op, ok}); });
     });
     surface_.Invalidate();
 }
 
 void ControlCenter::OnBluetoothDone()
 {
-    for (const auto& [name, answered] : TakeResult(btDone_))
-        if (!answered) {
-            btBusy_.erase(name);
-            btFailed_ = name;
+    for (const BtDoneItem& item : TakeResult(btDone_)) {
+        if (!item.ok) {
+            btBusy_.erase(item.name);
+            btFailed_ = item.name;
+            btError_ = BluetoothFailureText(item.op);
         }
+    }
     if (!surface_.Visible())
         return;
     ReadRadios(true);
@@ -253,14 +359,210 @@ void ControlCenter::SettleBluetooth()
     const ULONGLONG now = GetTickCount64();
     for (auto it = btBusy_.begin(); it != btBusy_.end();) {
         const auto d = std::ranges::find_if(devices_, [&](const BluetoothDevice& x) { return x.name == it->first; });
-        const bool there = d != devices_.end() && d->connected == it->second.first;
-        if (!there && now - it->second.second <= kBluetoothPatience) {
+        const BluetoothDevice* current = d == devices_.end() ? nullptr : &*d;
+        const bool there = BluetoothOpSettled(it->second.op, current);
+        if (!there && now - it->second.since <= kBluetoothPatience) {
             ++it;
             continue;
         }
-        if (!there)
+        if (there) {
+            if (btOpen_ == it->first)
+                btOpen_.clear();
+            if (btFailed_ == it->first) {
+                btFailed_.clear();
+                btError_.clear();
+            }
+        } else {
             btFailed_ = it->first;
+            btError_ = BluetoothFailureText(it->second.op);
+        }
         it = btBusy_.erase(it);
+    }
+}
+
+// The VPN page (shell/vpn.h): the phonebook's connections, dialed and hung up on the VPN worker.
+// The worker also subscribes with RasConnectionNotification so external connect/disconnect events
+// (Windows quick settings, rasdial, rasphone) refresh the list off the UI thread without polling.
+
+void ControlCenter::VpnWorker::Post(std::wstring key, std::function<void()> task, std::function<void()> onChange)
+{
+    std::lock_guard lk(lock);
+    if (stop)
+        return;
+    if (!wake) {
+        wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!wake)
+            return;
+    }
+    if (!thread.joinable()) {
+        onRasChange = std::move(onChange);
+        thread = std::thread([this] { Run(); });
+    }
+    if (!key.empty())
+        std::erase_if(tasks, [&key](const auto& e) { return e.first == key; });
+    tasks.emplace_back(std::move(key), std::move(task));
+    SetEvent(wake);
+}
+
+void ControlCenter::VpnWorker::Stop()
+{
+    HANDLE wakeHandle = nullptr;
+    {
+        std::lock_guard lk(lock);
+        stop = true;
+        wakeHandle = wake;
+    }
+    if (wakeHandle)
+        SetEvent(wakeHandle);
+    if (thread.joinable())
+        thread.join();
+    if (wake) {
+        CloseHandle(wake);
+        wake = nullptr;
+    }
+}
+
+void ControlCenter::VpnWorker::Run()
+{
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    HANDLE rasEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    const bool watching = rasEvent && WatchVpnChanges(rasEvent);
+    for (;;) {
+        std::function<void()> fn;
+        bool stopping = false;
+        {
+            std::lock_guard lk(lock);
+            stopping = stop;
+            if (!stopping && !tasks.empty()) {
+                fn = std::move(tasks.front().second);
+                tasks.pop_front();
+            }
+        }
+        if (stopping)
+            break;
+        if (fn) {
+            fn();
+            continue;
+        }
+        const VpnWake wakeKind = WaitForVpnWake(wake, watching ? rasEvent : nullptr);
+        if (wakeKind == VpnWake::Changed) {
+            bool stillRunning = false;
+            {
+                std::lock_guard lk(lock);
+                stillRunning = !stop;
+            }
+            if (stillRunning && onRasChange)
+                onRasChange();
+        } else if (wakeKind != VpnWake::Task) {
+            break;
+        }
+    }
+    if (rasEvent)
+        CloseHandle(rasEvent);
+    winrt::uninit_apartment();
+}
+
+bool ControlCenter::VpnPlaced() const
+{
+    return std::ranges::any_of(places_, [](const ControlPlace& p) { return p.id == L"vpn"; });
+}
+
+void ControlCenter::ReadVpns()
+{
+    auto refresh = [this] {
+        std::vector<VpnEntry> list = ListVpns();
+        PostResult(WM_CC_VPN, [&] { vpnSlot_ = std::move(list); });
+    };
+    auto onRasChange = [this] {
+        if (!vpnPlaced_.load(std::memory_order_relaxed))
+            return;
+        std::vector<VpnEntry> list = ListVpns();
+        PostResult(WM_CC_VPN, [&] { vpnSlot_ = std::move(list); });
+    };
+    vpnWorker_.Post(L"vpnlist", std::move(refresh), std::move(onRasChange));
+}
+
+void ControlCenter::OnVpns()
+{
+    auto list = TakeResult(vpnSlot_);
+    if (!list)
+        return;
+    vpns_ = std::move(*list);
+    vpnRead_ = true;
+    if (!vpnFailed_.empty()) {
+        const auto it = std::ranges::find_if(vpns_, [&](const VpnEntry& v) { return v.name == vpnFailed_; });
+        if (it == vpns_.end() || it->connected) {
+            vpnFailed_.clear();
+            vpnFailure_ = VpnFailure::None;
+        }
+    }
+    moduleOn_[L"vpn"] = std::ranges::any_of(vpns_, [](const VpnEntry& v) { return v.connected; });
+    if (surface_.Visible())
+        surface_.Invalidate();
+}
+
+void ControlCenter::VpnOp(size_t index)
+{
+    if (index >= vpns_.size() || !vpnBusy_.empty())
+        return; // one at a time, as the page draws it
+    const VpnEntry v = vpns_[index];
+    vpnBusy_ = v.name;
+    vpnBusyConnect_ = !v.connected;
+    vpnFailed_.clear();
+    vpnFailure_ = VpnFailure::None;
+    surface_.Invalidate();
+    auto onRasChange = [this] {
+        if (!vpnPlaced_.load(std::memory_order_relaxed))
+            return;
+        std::vector<VpnEntry> list = ListVpns();
+        PostResult(WM_CC_VPN, [&] { vpnSlot_ = std::move(list); });
+    };
+    vpnWorker_.Post(
+        {},
+        [this, name = v.name, connect = vpnBusyConnect_] {
+            VpnOpResult res{name, connect, VpnDial::Failed, VpnFailure::None};
+            if (connect) {
+                const VpnDialResult dial = DialVpn(name, stopEvent_);
+                res.status = dial.status;
+                res.failure = dial.failure;
+            } else {
+                const bool ok = HangupVpn(name);
+                res.status = ok ? VpnDial::Connected : VpnDial::Failed;
+                res.failure = ok ? VpnFailure::None : VpnFailure::Other;
+            }
+            PostResult(WM_CC_VPN_OP, [&] { vpnOpSlot_ = std::move(res); });
+        },
+        std::move(onRasChange));
+}
+
+void ControlCenter::OnVpnOp()
+{
+    auto op = TakeResult(vpnOpSlot_);
+    if (!op)
+        return;
+    if (vpnBusy_ == op->name)
+        vpnBusy_.clear();
+    if (op->connect) {
+        if (op->status == VpnDial::Connected) {
+            vpnFailed_.clear();
+            vpnFailure_ = VpnFailure::None;
+        } else if (op->status == VpnDial::Failed) {
+            vpnFailed_ = op->name;
+            vpnFailure_ = op->failure;
+            if (VpnFailureNeedsDialer(op->failure))
+                OpenVpnDialer(op->name);
+        }
+    } else {
+        vpnFailed_.clear();
+        vpnFailure_ = VpnFailure::None;
+    }
+    Log(L"vpn: %s of %s %s", op->connect ? L"dial" : L"hang-up", op->name.c_str(),
+        op->status == VpnDial::Connected ? L"went through" :
+        op->status == VpnDial::Canceled  ? L"canceled" :
+                                           L"did not");
+    if (surface_.Visible()) {
+        ReadVpns(); // the list says what the connection became
+        surface_.Invalidate();
     }
 }
 

@@ -79,6 +79,16 @@ TEST(SystemSearchTest, WindowsListsAreSearchedWhole)
     EXPECT_FALSE(IsPrimarySystemSearchApp(troubleshooter)) << "classic tasks other than the common tools stay out";
 }
 
+TEST(SystemSearchTest, RestoredPlacesKeepTheirShellNamesWithoutSearchMetadata)
+{
+    for (const auto* id : {L"shell:MyComputerFolder", L"shell:RecycleBinFolder", L"shell:ControlPanelFolder", L"shell:NetworkPlacesFolder"}) {
+        const CatalogApp restored{L"Place", id};
+        const auto request = CatalogLaunchRequest(restored);
+        EXPECT_EQ(request.target, id);
+        EXPECT_EQ(request.kind, LaunchTargetKind::Uri);
+    }
+}
+
 TEST(SystemSearchTest, PagesOpeningTheSameUriAreOneResult)
 {
     CatalogApp devices{L"Bluetooth & devices", L"system-setting:AAA_SettingsPageDevices", {}, L"ms-settings:bluetooth"};

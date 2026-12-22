@@ -1,6 +1,7 @@
 // Popup theme colors, monitor-edge placement helpers, and the compositor-paced frame pump.
 #pragma once
 
+#include "bar_edge.h"
 #include "design_tokens.h"
 
 #include <windows.h>
@@ -32,12 +33,16 @@ struct Theme {
 };
 
 // Where every popup goes (D32): kPopupGapDip inside the bar's glass on whichever
-// edge it sits on; Left aligns with the bar's start (left, or top on a side edge),
-// Right with its end, Center with the work area's middle; inside the work area.
+// edge it sits on; when `anchor` has positive extent along the bar, the popup is
+// centred on `anchor` and clamped within the work area's margins (so right-edge
+// entries naturally snap flush-right). Without an anchor, Left aligns with the
+// bar's start (left, or top on a side edge), Right with its end, and Center with
+// the work area's middle.
 constexpr float kPopupGapDip = design::kPopupGapToBar;
 enum class PopupAlign { Left, Right, Center };
 float PopupScale(RECT bar); // px per DIP on the bar's monitor
-RECT PopupRect(RECT bar, D2D1_SIZE_F sizeDip, PopupAlign align);
+RECT PopupRectIn(RECT bar, D2D1_SIZE_F sizeDip, PopupAlign align, RECT workArea, BarEdge edge, float scale, RECT anchor = {});
+RECT PopupRect(RECT bar, D2D1_SIZE_F sizeDip, PopupAlign align, RECT anchor = {});
 POINT PopupAnchor(RECT bar, RECT rect);
 POINT PopupOrigin(RECT bar, RECT popup, RECT anchor);
 

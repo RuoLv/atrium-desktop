@@ -17,6 +17,11 @@ public sealed partial class MenuBarPage : UserControl
     private void OnMenuBarAppsDragCompleted(ListViewBase sender, DragItemsCompletedEventArgs args) =>
         MenuBarAppsDragCompleted?.Invoke(sender, args);
 
+    internal event RoutedEventHandler? MenuBarRunningOnlyToggled;
+
+    private void OnMenuBarRunningOnlyToggled(object sender, RoutedEventArgs e) =>
+        MenuBarRunningOnlyToggled?.Invoke(sender, e);
+
     private void OnLocalizeTemplate(object sender, RoutedEventArgs e)
     {
         if (sender is DependencyObject root) Loc.LocalizeTemplateControls(root);

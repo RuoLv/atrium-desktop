@@ -338,7 +338,7 @@ public sealed partial class MainWindow
             Title = Loc.T(found.Count > 0 ? "Games found" : "Find games…"),
             Content = found.Count > 0 ? new ScrollViewer { Content = list, MaxHeight = 420 } : emptyView,
             PrimaryButtonText = found.Count > 0 ? Loc.T("Exclude selected") : "",
-            CloseButtonText = Loc.T(found.Count > 0 ? "Cancel" : "OK"),
+            CloseButtonText = Loc.T(found.Count > 0 ? "Cancel" : "Close"),
             DefaultButton = found.Count > 0 ? ContentDialogButton.Primary : ContentDialogButton.Close,
         };
         if (await AskAsync(dialog) != ContentDialogResult.Primary || _session.Closed) return;

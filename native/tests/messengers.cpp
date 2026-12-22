@@ -367,6 +367,23 @@ TEST(MessengersTest, NoticeRouting)
         << "#179: snipping tool Windows toasts route to Windows notification center";
 }
 
+TEST(MessengersTest, ToastActivationUsesSenderSpecificBodyActions)
+{
+    constexpr auto kSnip = L"Microsoft.ScreenSketch_8wekyb3d8bbwe!App";
+    constexpr auto kToken = LR"(<toast activationType="protocol" launch="ms-screensketch:edit?&amp;source=Toast&amp;sharedAccessToken=sample"/>)";
+    constexpr auto kSaved = LR"(<toast activationType="protocol" launch="ms-screensketch:edit?filePath=C%3A%5Ctest%20file.png&amp;saved=true"/>)";
+    constexpr auto kExtension = LR"(<toast launch="0|2|Default|0|chrome-extension://test/|a&amp;b"><actions><action arguments="other"/></actions></toast>)";
+    EXPECT_EQ(ToastLaunchArgument(kSnip, kToken), L"ms-screensketch:edit?&source=Toast&sharedAccessToken=sample");
+    EXPECT_EQ(ToastLaunchArgument(kSnip, kSaved), L"ms-screensketch:edit?filePath=C%3A%5Ctest%20file.png&saved=true");
+    EXPECT_EQ(ToastLaunchArgument(L"MSEdge", kExtension), L"0|2|Default|0|chrome-extension://test/|a&b");
+    EXPECT_EQ(ToastLaunchArgument(L"Chrome", kExtension), L"0|2|Default|0|chrome-extension://test/|a&b");
+    EXPECT_TRUE(ToastLaunchArgument(L"MSEdge", kSaved).empty());
+    EXPECT_TRUE(ToastLaunchArgument(L"MSEdge._crx_test", kExtension).empty());
+    EXPECT_TRUE(ToastLaunchArgument(kSnip, LR"(<toast activationType="protocol" launch="ms-screensketch:edit?filePath=%5C%5Chost%5Cx.png"/>)").empty());
+    EXPECT_TRUE(ToastLaunchArgument(kSnip, LR"(<toast activationType="protocol" launch="ms-settings:about"/>)").empty());
+    EXPECT_TRUE(ToastLaunchArgument(L"Chrome", L"<toast").empty());
+}
+
 TEST(MessengersTest, ToastDiff)
 {
     const std::map<uint32_t, SeenToast> seen{{1, {10, true, L"QQ", L"QQ"}}, {2, {20, false, L"Mail", L"mail"}}, {3, {30, true, L"WeCom", L"wxwork.exe"}}};
@@ -493,6 +510,12 @@ TEST(MessengersTest, WpnToastSignaturePrecheck)
         "CREATE TABLE Notification ([Order] INTEGER PRIMARY KEY, Id INTEGER, HandlerId INTEGER, Type TEXT, Payload BLOB, ArrivalTime INT64, DataVersion INT64);"
         "INSERT INTO NotificationHandler VALUES (1, 'app.a');"
         "INSERT INTO Notification VALUES (1, 101, 1, 'toast', X'3C746F6173742F3E', 1000, 1);");
+
+    // A card can outlive its original toast. Never apply its click to a reused ID.
+    EXPECT_EQ(ReadWpnToastXml(dbPath, {1, 101, 1000, L"app.a"}), L"<toast/>");
+    EXPECT_TRUE(ReadWpnToastXml(dbPath, {1, 101, 1001, L"app.a"}).empty());
+    EXPECT_TRUE(ReadWpnToastXml(dbPath, {1, 101, 1000, L"app.b"}).empty());
+    EXPECT_TRUE(ReadWpnToastXml(dbPath, {1, 1, 1000, L"app.a"}).empty());
 
     const auto sig1 = ReadWpnToastSignature(dbPath);
     if (!sig1.has_value()) {

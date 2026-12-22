@@ -6,6 +6,7 @@
 
 #include <windows.h>
 #include <dwmapi.h>
+#include <shlwapi.h>
 
 #include <algorithm>
 #include <array>
@@ -499,6 +500,27 @@ inline bool StemsSharePrefix(std::wstring_view stemA, std::wstring_view stemB, s
     return (stemA.size() >= minPrefixLen && stemB.starts_with(stemA)) || (stemB.size() >= minPrefixLen && stemA.starts_with(stemB));
 }
 
+// Squirrel installs each update under the same application's app-<version> folder.
+inline std::wstring_view VersionedAppRoot(std::wstring_view path)
+{
+    const auto end = path.rfind(L'\\');
+    const auto dir = path.rfind(L"\\app-");
+    if (dir == std::wstring_view::npos || end == std::wstring_view::npos || end <= dir + 5)
+        return {};
+    const auto version = path.substr(dir + 5, end - dir - 5);
+    if (version.find(L'.') == std::wstring_view::npos || version.find_first_not_of(L"0123456789.") != std::wstring_view::npos)
+        return {};
+    return path.substr(0, dir);
+}
+
+inline bool UsePinnedIdentity(const std::wstring& path, bool webApp)
+{
+    if (webApp || path.empty())
+        return false;
+    const wchar_t* name = PathFindFileNameW(path.c_str());
+    return _wcsicmp(name, L"chrome.exe") == 0 || _wcsicmp(name, L"msedge.exe") == 0 || _wcsicmp(name, L"explorer.exe") == 0;
+}
+
 inline bool PinMatchesSubdirLauncherExe(const std::wstring& pinExePath, const std::wstring& winExePath)
 {
     if (pinExePath.empty() || winExePath.empty())
@@ -526,6 +548,11 @@ inline bool PinMatchesSubdirLauncherExe(const std::wstring& pinExePath, const st
             if (std::ranges::any_of(kAllowed, [&](const wchar_t* allowed) { return suffix == allowed; }))
                 return true;
         }
+    }
+    if (pinStem == winStem) {
+        const auto root = VersionedAppRoot(pinLower);
+        if (!root.empty() && root == VersionedAppRoot(winLower))
+            return true;
     }
     const std::wstring pinRoot = WpsVersionRoot(pinLower, pinStem);
     const std::wstring winRoot = WpsVersionRoot(winLower, winStem);

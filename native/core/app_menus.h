@@ -47,6 +47,7 @@ struct AppMenuTarget {
     std::wstring pinTarget;
     std::wstring location;
     std::function<void()> launch;
+    std::function<void()> launchNew; // another window of a running app, whether or not it allows several
 };
 
 MenuPlace BarMenuPlace(const Bar& bar, bool centered);

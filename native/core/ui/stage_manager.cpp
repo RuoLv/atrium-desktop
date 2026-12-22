@@ -23,6 +23,42 @@ bool KeyMatchesWindow(const std::wstring& key, const std::wstring& suffix) { ret
 
 } // namespace
 
+struct StageManager::StripDropTarget : winrt::implements<StripDropTarget, IDropTarget> {
+    StageManager* owner = nullptr;
+    explicit StripDropTarget(StageManager* s) : owner(s) {}
+
+    HRESULT __stdcall DragEnter(IDataObject*, DWORD, POINTL pt, DWORD* effect) override
+    {
+        *effect = DROPEFFECT_NONE;
+        if (owner)
+            owner->OnStripDragOver(POINT{pt.x, pt.y});
+        return S_OK;
+    }
+
+    HRESULT __stdcall DragOver(DWORD, POINTL pt, DWORD* effect) override
+    {
+        *effect = DROPEFFECT_NONE;
+        if (owner)
+            owner->OnStripDragOver(POINT{pt.x, pt.y});
+        return S_OK;
+    }
+
+    HRESULT __stdcall DragLeave() override
+    {
+        if (owner)
+            owner->OnStripDragLeave();
+        return S_OK;
+    }
+
+    HRESULT __stdcall Drop(IDataObject*, DWORD, POINTL, DWORD* effect) override
+    {
+        *effect = DROPEFFECT_NONE;
+        if (owner)
+            owner->OnStripDragLeave();
+        return S_OK;
+    }
+};
+
 StageManager::StageManager(HINSTANCE instance, TaskModel& tasks, std::wstring displayId)
     : tasks_(tasks),
       surface_(instance, L"Atrium Stage Manager", false),
@@ -50,6 +86,13 @@ StageManager::StageManager(HINSTANCE instance, TaskModel& tasks, std::wstring di
     };
     surface_.paint = [this](Canvas& c) { Paint(c); };
     surface_.message = [this](UINT m, WPARAM w, LPARAM l, LRESULT& r) { return Message(m, w, l, r); };
+    if (ole_.ready && surface_.Hwnd()) {
+        dropTarget_ = winrt::make<StripDropTarget>(this);
+        if (FAILED(RegisterDragDrop(surface_.Hwnd(), dropTarget_.get()))) {
+            Log(L"stage: RegisterDragDrop failed; spring-loaded strip unavailable");
+            dropTarget_ = nullptr;
+        }
+    }
     if (FAILED(CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(desktops_.put()))))
         desktops_ = nullptr;
 }
@@ -57,6 +100,12 @@ StageManager::StageManager(HINSTANCE instance, TaskModel& tasks, std::wstring di
 StageManager::~StageManager()
 {
     minIntercept_.SetActive(false);
+    if (surface_.Hwnd()) {
+        KillTimer(surface_.Hwnd(), kSpringTimer);
+        if (dropTarget_)
+            RevokeDragDrop(surface_.Hwnd());
+    }
+    dropTarget_ = nullptr;
     // The windows outlive the state they draw, and tearing that down (the COM release) can pump a paint.
     surface_.paint = nullptr;
     surface_.message = nullptr;
@@ -132,7 +181,7 @@ void StageManager::SetSuspended(bool suspended)
     if (suspended) {
         StageDisplaySavedState saved = enabled_ ? ExportState() : StageDisplaySavedState{};
         suspended_ = true;
-        for (UINT_PTR id : {kWatchTimer, kDownTimer, kRaiseTimer, kHideTimer})
+        for (UINT_PTR id : {kWatchTimer, kDownTimer, kRaiseTimer, kHideTimer, kSpringTimer})
             KillTimer(surface_.Hwnd(), id);
         KillTimer(flight_.Hwnd(), kFlightTimer);
         watchMs_ = 0;
@@ -141,6 +190,9 @@ void StageManager::SetSuspended(bool suspended)
         shown_ = peek_ = inside_ = tracking_ = false;
         edgeSince_ = leftAt_ = 0;
         desktopStow_ = {};
+        buttonHold_ = {};
+        lastDecision_ = {};
+        OnStripDragLeave();
         CancelDrag();
         RestoreAll();
         surface_.Hide(false);
@@ -171,6 +223,9 @@ void StageManager::SetEnabled(bool on)
         return;
     }
     openIntent_.Cancel();
+    buttonHold_ = {};
+    lastDecision_ = {};
+    OnStripDragLeave();
     pressed_ = -1;
     if (!on && (dragWindow_ || dragHover_ >= 0))
         CancelDrag();
@@ -206,6 +261,7 @@ void StageManager::SetOnRight(bool onRight)
         return;
     onRight_ = onRight;
     // It comes out again on the other side.
+    OnStripDragLeave();
     shown_ = peek_ = false;
     surface_.Hide(false);
     Rebuild();
@@ -370,6 +426,8 @@ void StageManager::BuildTaskItems(const std::vector<TaskItem>& items, HWND root)
         const bool rootHere = std::ranges::find(t.windows, root) != t.windows.end();
         const TaskItem base{L"", t.name, t.pinned, t.pinIndex, {}, false, t.attention, t.badge, t.iconVersion, false};
         for (HWND h : t.windows) {
+            if (IsStageSystemOverlayWindow(h))
+                continue;
             if (IsHigherIntegrity(h, t.key) || IsAuxiliaryUpdaterWindow(h)) {
                 excludedWindows_.push_back(h);
                 continue;
@@ -377,11 +435,22 @@ void StageManager::BuildTaskItems(const std::vector<TaskItem>& items, HWND root)
             TaskItem w = base;
             w.key = WindowKey(t.key, h);
             w.windows.push_back(h);
-            // In front: the window itself, or the app's most recent one when what is in front is not one of them.
-            w.active = t.active && (rootHere ? h == root : h == t.windows.front());
+            // In front: the window itself (live root), or the app's most recent one when no foreground exists.
+            w.active = root ? (rootHere ? h == root : (t.active && GetAncestor(h, GA_ROOTOWNER) == root)) : (t.active && h == t.windows.front());
             items_.push_back(std::move(w));
         }
     }
+}
+
+void StageManager::LogStageDecision(const StageWindowProbe& probe, bool held, const wchar_t* rule)
+{
+    const std::wstring ruleStr = rule ? rule : L"unknown";
+    if (lastDecision_.hwnd == probe.hwnd && lastDecision_.rule == ruleStr && lastDecision_.held == held && lastDecision_.arranged == probe.arranged)
+        return;
+    lastDecision_ = {probe.hwnd, ruleStr, held, probe.arranged};
+    const wchar_t* cls = probe.className.empty() ? L"(none)" : probe.className.c_str();
+    const wchar_t* proc = probe.processName.empty() ? L"(unknown)" : probe.processName.c_str();
+    Log(L"stage: fg=%p class=\"%s\" proc=\"%s\" held=%d arranged=%d rule=%s", probe.hwnd, cls, proc, held ? 1 : 0, probe.arranged ? 1 : 0, ruleStr.c_str());
 }
 
 void StageManager::Update(const std::vector<TaskItem>& items)
@@ -390,6 +459,10 @@ void StageManager::Update(const std::vector<TaskItem>& items)
         return;
     HWND fg = GetForegroundWindow();
     HWND root = fg ? GetAncestor(fg, GA_ROOTOWNER) : nullptr;
+    const StageWindowProbe fgProbe = ProbeStageWindow(fg);
+    const StageWindowProbe rootProbe = (root && root != fg) ? ProbeStageWindow(root) : fgProbe;
+    const bool fgIgnored = fgProbe.ownProcess || fgProbe.systemOverlay;
+    const StageWindowProbe& subject = fgIgnored ? fgProbe : rootProbe;
     UpdateIconVersions(items);
     BuildTaskItems(items, root);
     coveredAt_ = 0; // windows moved: look again
@@ -400,22 +473,64 @@ void StageManager::Update(const std::vector<TaskItem>& items)
     if (!pending_.empty() && GetTickCount64() > pendingUntil_)
         pending_.clear();
     auto active = std::ranges::find_if(items_, [](const TaskItem& t) { return t.active; });
-    // A window in front, on this screen, of an app not on the stage: its set takes the stage. Not
-    // while a set picked in the strip is on its way to the front.
-    if (active != items_.end() && root && root != dragWindow_ && !IsIconic(root) && OnMonitor(root, monitor_) && !Transient(root)) {
-        if (pending_.empty() || HasKey(pending_, active->key)) {
-            pending_.clear();
-            if (!HasKey(stage_, active->key)) {
-                // Another window of an app on the stage (a chat opened from the main window) joins
-                // it; the app's other windows stay up.
-                const std::wstring app = AppKeyOf(active->key);
-                const bool sameApp = std::ranges::any_of(stage_, [&](const std::wstring& k) { return AppKeyOf(k) == app; });
-                if (onWindowClaimed)
-                    onWindowClaimed(root);
-                Stage(sameApp ? Set{active->key} : SetOf(active->key), sameApp, root, false);
-                MoveBeside(root); // a window taking the stage over the strip moves beside it
-            }
-        }
+    const bool blockedByPending = !pending_.empty() && (active == items_.end() || !HasKey(pending_, active->key));
+    if (active != items_.end() && HasKey(stage_, active->key) && !blockedByPending)
+        pending_.clear();
+
+    StageForegroundInput in;
+    in.hasForeground = subject.hwnd != nullptr;
+    in.ownProcess = subject.ownProcess;
+    in.systemOverlay = subject.systemOverlay;
+    in.alreadyOnStage = !fgIgnored && active != items_.end() && HasKey(stage_, active->key);
+    in.mouseHeld = QueryStageMouseButtonsHeld();
+    in.isDragWindow = root != nullptr && root == dragWindow_;
+    in.iconic = root != nullptr && IsIconic(root) != FALSE;
+    in.onMonitor = root != nullptr && OnMonitor(root, monitor_);
+    in.transient = root != nullptr && !in.ownProcess && !in.systemOverlay && Transient(root);
+    in.blockedByPending = blockedByPending;
+    in.hasTaskItem = active != items_.end();
+    in.sameAppOnStage = in.hasTaskItem && std::ranges::any_of(stage_, [&](const std::wstring& k) { return AppKeyOf(k) == AppKeyOf(active->key); });
+    in.frontArranged = rootProbe.arranged;
+    in.stageHasArrangedOnMonitor = in.frontArranged && HasArrangedStageWindowOnMonitor();
+
+    const StageForegroundAction action = DecideStageForeground(in);
+    const bool isDesktop = subject.className == L"Progman" || subject.className == L"WorkerW";
+    const wchar_t* rule =
+        StageForegroundRuleName(action, in.ownProcess, isDesktop, in.isDragWindow, in.iconic, !in.onMonitor, in.transient, in.blockedByPending);
+    switch (action) {
+    case StageForegroundAction::None: lastDecision_ = {}; break;
+    case StageForegroundAction::FreezeHeld:
+        FreezeStageWhileButtonHeld(buttonHold_, true, true);
+        LogStageDecision(subject, in.mouseHeld, rule);
+        break;
+    case StageForegroundAction::RefuseIgnored:
+    case StageForegroundAction::RefuseInvalid: LogStageDecision(subject, in.mouseHeld, rule); break;
+    case StageForegroundAction::JoinSameApp:
+        pending_.clear();
+        LogStageDecision(subject, in.mouseHeld, rule);
+        if (onWindowClaimed)
+            onWindowClaimed(root);
+        Stage(Set{active->key}, true, root, false, nullptr, false);
+        MoveBeside(root); // a window taking the stage over the strip moves beside it
+        break;
+    case StageForegroundAction::JoinArranged:
+        pending_.clear();
+        LogStageDecision(subject, in.mouseHeld, rule);
+        if (onWindowClaimed)
+            onWindowClaimed(root);
+        Stage(Set{active->key}, true, root, false, nullptr, false);
+        break;
+    case StageForegroundAction::TakeStage: {
+        pending_.clear();
+        LogStageDecision(subject, in.mouseHeld, rule);
+        if (onWindowClaimed)
+            onWindowClaimed(root);
+        const Set target = stage_.empty() && in.frontArranged ? CollectInitialArrangedGroup(root, active->key) : SetOf(active->key);
+        Stage(target, false, root, false, nullptr, false);
+        if (!in.frontArranged)
+            MoveBeside(root); // a window taking the stage over the strip moves beside it
+        break;
+    }
     }
     AdoptMinimized(); // the stage's windows as they are now, ready to be minimized
     Rebuild();
@@ -423,6 +538,9 @@ void StageManager::Update(const std::vector<TaskItem>& items)
 
 void StageManager::Pick(const Set& keys, bool add, HWND front)
 {
+    desktopStow_.ConsumeStripClick();
+    buttonHold_.pendingReeval = false;
+    lastDecision_ = {};
     pending_ = keys;
     pendingUntil_ = GetTickCount64() + kPendingMs;
     hover_ = pressed_ = -1;
@@ -587,6 +705,17 @@ bool StageManager::OnTimerMessage(WPARAM w)
         }
         raise_ = nullptr;
         raiseActivate_ = false;
+        return true;
+    }
+    if (w == kSpringTimer) {
+        KillTimer(surface_.Hwnd(), kSpringTimer);
+        Set keys;
+        if (Active() && shown_ && oleDragging_ && TriggerStageSpringLoad(spring_, keys) &&
+            std::ranges::any_of(entries_, [&](const Entry& e) { return e.keys == keys; })) {
+            Log(L"stage: %s spring-loaded from the strip", keys.front().c_str());
+            Pick(keys, false);
+        }
+        SyncWatchTimer(GetTickCount64());
         return true;
     }
     return false;

@@ -1,8 +1,11 @@
-// The network widget's data: the link that is carrying this machine's traffic, its rates second by
-// second and the last minute of them. GetIfTable2 reads the counters the kernel keeps for every
-// interface, so nothing is captured and no service is asked: the samples cost less than a
-// millisecond and run on the widgets' own timer, once a second, while a network widget is up.
+// The menu bar and the network widget can share one interface table reading while
+// keeping independent link selection, rate baselines, totals and history.
 #pragma once
+
+// netioapi.h declares MIB_IF_TABLE2 only after the socket address types.
+#include <winsock2.h>
+#include <ws2ipdef.h>
+#include <iphlpapi.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -44,7 +47,8 @@ public:
     }
     bool Active() const { return active_; }
 
-    void Sample();
+    void Sample(NetworkMonitor* peer = nullptr);
+    void Observe(const MIB_IF_TABLE2& table, uint64_t now);
 
     bool Linked() const { return linked_; }       // a link is connected and carrying traffic
     const std::wstring& Name() const { return name_; } // the adapter's alias: "以太网", "WLAN"

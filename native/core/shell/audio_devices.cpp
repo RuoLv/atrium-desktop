@@ -3,6 +3,7 @@
 #include "localization.h"
 
 #include "log.h"
+#include "shell/icon_pack.h"
 #include "shell/shell_icon.h"
 #include "win32_path.h"
 
@@ -253,7 +254,7 @@ bool SetDefaultOutput(const std::wstring& id)
     return ok;
 }
 
-std::vector<AudioApp> ListAudioApps(int iconPx)
+std::vector<AudioApp> ListAudioApps(int iconPx, const std::shared_ptr<IconPack>& pack)
 {
     std::vector<AudioApp> list;
     std::map<std::wstring, size_t> at;
@@ -300,9 +301,25 @@ std::vector<AudioApp> ListAudioApps(int iconPx)
     });
     // Periodic volume reads pass zero to reuse the icons already on screen.
     if (iconPx > 0)
-        for (AudioApp& a : list)
-            if (!a.path.empty())
+        for (AudioApp& a : list) {
+            if (a.path.empty())
+                continue;
+            // The pack's picture first; an app it does not know keeps the Windows icon. The key is
+            // the program's folded path (or "#system"/"#pid:N"); an AUMID key is matched as one.
+            if (pack) {
+                IconPackIdentity identity;
+                identity.exePath = a.path;
+                identity.path = a.path;
+                identity.name = a.name;
+                if (!a.key.empty() && a.key[0] != L'#' && a.key.find_first_of(L"\\/") == std::wstring::npos && (a.key.size() <= 2 || a.key[1] != L':'))
+                    identity.aumid = a.key;
+                const std::wstring file = pack->FileFor(identity);
+                if (!file.empty())
+                    a.icon = pack->Image(file, iconPx);
+            }
+            if (a.icon.Empty())
                 LoadShellImage(a.path, iconPx, a.icon);
+        }
     return list;
 }
 

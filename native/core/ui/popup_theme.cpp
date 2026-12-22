@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <utility>
 
 namespace atrium {
 
@@ -23,56 +24,101 @@ double g_transparency = 0.95;
 
 float PopupScale(RECT bar)
 {
-    HMONITOR mon = MonitorFromRect(&bar, MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR mon = MonitorFromRect(&bar, MONITOR_DEFAULTTONEAREST);
     UINT dpi = 96, dpiY = 96;
-    GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dpi, &dpiY);
-    return float(dpi) / 96.f;
+    if (mon)
+        GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dpi, &dpiY);
+    return dpi ? float(dpi) / 96.f : 1.f;
 }
 
-RECT PopupRect(RECT bar, D2D1_SIZE_F sizeDip, PopupAlign align)
+RECT PopupRectIn(RECT bar, D2D1_SIZE_F sizeDip, PopupAlign align, RECT workArea, BarEdge edge, float scale, RECT anchor)
 {
-    HMONITOR mon = MonitorFromRect(&bar, MONITOR_DEFAULTTOPRIMARY);
-    MONITORINFO mi{sizeof(mi)};
-    GetMonitorInfoW(mon, &mi);
-    const RECT& wa = mi.rcWork;
-    const float s = PopupScale(bar);
-    const int w = int(std::lround(sizeDip.width * s));
-    const int h = int(std::lround(sizeDip.height * s));
-    const int gap = int(std::lround(kPopupGapDip * s));
-    const BarEdge edge = EdgeOf(bar);
+    const double s = (std::isfinite(scale) && scale > 0.f) ? double(scale) : 1.0;
+    const auto px = [s](float dip, int lo) {
+        if (!std::isfinite(dip) || dip <= 0.f)
+            return lo;
+        return std::max(lo, int(std::lround(std::min(double(dip) * s, 65536.0))));
+    };
+    const int w = px(sizeDip.width, 1);
+    const int h = px(sizeDip.height, 1);
+    const int gap = px(kPopupGapDip, 0);
+
+    RECT wa = workArea;
+    if (wa.right <= wa.left || wa.bottom <= wa.top)
+        wa = RECT{0, 0, std::max(w + 2 * gap, 1), std::max(h + 2 * gap, 1)};
+
+    const int64_t waW = int64_t(wa.right) - wa.left;
+    const int64_t waH = int64_t(wa.bottom) - wa.top;
+    const int padX = int(std::min<int64_t>(gap, std::max<int64_t>(0, (waW - 1) / 2)));
+    const int padY = int(std::min<int64_t>(gap, std::max<int64_t>(0, (waH - 1) / 2)));
+    const int minX = int(wa.left) + padX;
+    const int maxX = int(wa.right) - padX;
+    const int minY = int(wa.top) + padY;
+    const int maxY = int(wa.bottom) - padY;
+
+    auto clampSpan = [](int64_t start, int len, int lo, int hi) -> std::pair<int, int> {
+        const int64_t a = std::max<int64_t>(lo, std::min<int64_t>(start, int64_t(hi) - len));
+        const int64_t b = std::min<int64_t>(hi, a + len);
+        return {int(a), int(b)};
+    };
+
     if (Vertical(edge)) {
-        int top = int(wa.top + wa.bottom - h) / 2;
-        if (align == PopupAlign::Left)
-            top = int(bar.top);
+        int64_t top = int64_t(wa.top) + waH / 2 - h / 2;
+        if (anchor.bottom > anchor.top)
+            top = int64_t(anchor.top) + (int64_t(anchor.bottom) - anchor.top) / 2 - h / 2;
+        else if (align == PopupAlign::Left)
+            top = bar.top;
         else if (align == PopupAlign::Right)
-            top = int(bar.bottom) - h;
-        top = std::max(int(wa.top) + gap, std::min(top, int(wa.bottom) - gap - h));
-        const int bottom = std::min(int(wa.bottom) - gap, top + h);
+            top = int64_t(bar.bottom) - h;
+        const auto [t, b] = clampSpan(top, h, minY, maxY);
         if (edge == BarEdge::Left) {
-            const int left = std::max(int(wa.left) + gap, int(bar.right) + gap);
-            return RECT{left, top, std::min(int(wa.right) - gap, left + w), bottom};
+            const int64_t left = std::max<int64_t>(minX, int64_t(bar.right) + gap);
+            const auto [l, r] = left < maxX ? std::pair{int(left), int(std::min<int64_t>(maxX, left + w))} : clampSpan(int64_t(maxX) - w, w, minX, maxX);
+            return RECT{l, t, r, b};
         }
-        const int right = std::min(int(wa.right) - gap, int(bar.left) - gap);
-        return RECT{std::max(int(wa.left) + gap, right - w), top, right, bottom};
+        const int64_t right = std::min<int64_t>(maxX, int64_t(bar.left) - gap);
+        const auto [l, r] = right > minX ? std::pair{int(std::max<int64_t>(minX, right - w)), int(right)} : clampSpan(minX, w, minX, maxX);
+        return RECT{l, t, r, b};
     }
-    int left = align == PopupAlign::Left ? int(bar.left) : align == PopupAlign::Right ? int(bar.right) - w : int(wa.left + wa.right - w) / 2;
-    left = std::max(int(wa.left) + gap, std::min(left, int(wa.right) - gap - w));
-    const int right = std::min(int(wa.right) - gap, left + w);
+
+    int64_t left = int64_t(wa.left) + waW / 2 - w / 2;
+    if (anchor.right > anchor.left)
+        left = int64_t(anchor.left) + (int64_t(anchor.right) - anchor.left) / 2 - w / 2;
+    else if (align == PopupAlign::Left)
+        left = bar.left;
+    else if (align == PopupAlign::Right)
+        left = int64_t(bar.right) - w;
+    const auto [l, r] = clampSpan(left, w, minX, maxX);
     if (edge == BarEdge::Top) {
-        const int top = std::max(int(wa.top) + gap, int(bar.bottom) + gap);
-        return RECT{left, top, right, std::min(int(wa.bottom) - gap, top + h)};
+        const int64_t top = std::max<int64_t>(minY, int64_t(bar.bottom) + gap);
+        const auto [t, b] = top < maxY ? std::pair{int(top), int(std::min<int64_t>(maxY, top + h))} : clampSpan(int64_t(maxY) - h, h, minY, maxY);
+        return RECT{l, t, r, b};
     }
-    const int bottom = std::min(int(wa.bottom) - gap, int(bar.top) - gap);
-    return RECT{left, std::max(int(wa.top) + gap, bottom - h), right, bottom};
+    const int64_t bottom = std::min<int64_t>(maxY, int64_t(bar.top) - gap);
+    const auto [t, b] = bottom > minY ? std::pair{int(std::max<int64_t>(minY, bottom - h)), int(bottom)} : clampSpan(minY, h, minY, maxY);
+    return RECT{l, t, r, b};
+}
+
+RECT PopupRect(RECT bar, D2D1_SIZE_F sizeDip, PopupAlign align, RECT anchor)
+{
+    HMONITOR mon = MonitorFromRect(&bar, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    if (!mon || !GetMonitorInfoW(mon, &mi)) {
+        const RECT fallback{0, 0, std::max(1, GetSystemMetrics(SM_CXSCREEN)), std::max(1, GetSystemMetrics(SM_CYSCREEN))};
+        return PopupRectIn(bar, sizeDip, align, fallback, EdgeInMonitor(bar, fallback), PopupScale(bar), anchor);
+    }
+    return PopupRectIn(bar, sizeDip, align, mi.rcWork, EdgeInMonitor(bar, mi.rcMonitor), PopupScale(bar), anchor);
 }
 
 POINT PopupAnchor(RECT bar, RECT rect)
 {
+    const LONG midX = rect.left + (rect.right - rect.left) / 2;
+    const LONG midY = rect.top + (rect.bottom - rect.top) / 2;
     switch (EdgeOf(bar)) {
-    case BarEdge::Top: return {(rect.left + rect.right) / 2, rect.bottom};
-    case BarEdge::Left: return {rect.right, (rect.top + rect.bottom) / 2};
-    case BarEdge::Right: return {rect.left, (rect.top + rect.bottom) / 2};
-    default: return {(rect.left + rect.right) / 2, rect.top};
+    case BarEdge::Top: return {midX, rect.bottom};
+    case BarEdge::Left: return {rect.right, midY};
+    case BarEdge::Right: return {rect.left, midY};
+    default: return {midX, rect.top};
     }
 }
 

@@ -1,7 +1,9 @@
+#include "shell/windows_build.h"
 #include "ui/window_snapshot.h"
 
 #include "log.h"
 #include "shell/process_integrity.h"
+#include "shell/task_window.h"
 #include "render/window_capture.h"
 #include "win32_path.h"
 
@@ -11,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <numbers>
 #include <thread>
 #include <unordered_set>
@@ -20,19 +23,30 @@ namespace atrium {
 
 namespace {
 
-// Coverage of a rounded rectangle (0..w, 0..h, corners r) at the centre of pixel (x, y).
-float RoundedCoverage(int x, int y, int w, int h, float r)
+// Both paths produce opaque pixels. Only the four corners need premultiplied coverage.
+void RoundCorners(uint8_t* pixels, int w, int h, int stride, float radius)
 {
-    if (x < 0 || x >= w || y < 0 || y >= h)
-        return 0.f;
-    r = std::clamp(r, 0.f, 0.5f * float(std::min(w, h)));
+    const float r = std::min(radius, 0.5f * float(std::min(w, h)));
     if (r <= 0.5f)
-        return 1.f;
-    const float px = float(x) + 0.5f, py = float(y) + 0.5f;
-    if ((px >= r && px <= float(w) - r) || (py >= r && py <= float(h) - r))
-        return 1.f;
-    const float cx = px < r ? r : float(w) - r, cy = py < r ? r : float(h) - r;
-    return std::clamp(r + 0.5f - std::hypot(px - cx, py - cy), 0.f, 1.f);
+        return;
+    const int edge = int(std::ceil(r - 0.5f));
+    auto roundPixel = [&](int x, int y, float cx, float cy) {
+        const float distance = std::hypot(float(x) + 0.5f - cx, float(y) + 0.5f - cy);
+        const float a = std::clamp(r + 0.5f - distance, 0.f, 1.f);
+        if (a >= 1.f)
+            return;
+        uint8_t* pixel = pixels + size_t(y) * stride + x * 4;
+        for (int i = 0; i < 4; ++i)
+            pixel[i] = uint8_t(std::lround(pixel[i] * a));
+    };
+    for (int y = 0; y < edge; ++y) {
+        for (int x = 0; x < edge; ++x) {
+            roundPixel(x, y, r, r);
+            roundPixel(w - 1 - x, y, float(w) - r, r);
+            roundPixel(x, h - 1 - y, r, float(h) - r);
+            roundPixel(w - 1 - x, h - 1 - y, float(w) - r, float(h) - r);
+        }
+    }
 }
 
 // All-zero buffers and near-uniform frames (not yet drawn) are blank; 32+ differing pixels indicate content.
@@ -84,62 +98,53 @@ WindowPicture BuildWindowPictureFromBgra(const uint8_t* src, int sw, int sh, int
     p.height = th;
     const int outW = tw + 2 * kPicturePad, outH = th + 2 * kPicturePad;
     std::vector<uint8_t> bgra(size_t(outW) * outH * 4, 0);
-    auto writePixel = [&](int x, int y, uint8_t b, uint8_t g, uint8_t r) {
-        uint8_t* d = &bgra[(size_t(y + kPicturePad) * outW + x + kPicturePad) * 4];
-        const float a = radius <= 0.5f ? 1.f : RoundedCoverage(x, y, tw, th, radius);
-        if (a >= 1.f) {
-            d[0] = b;
-            d[1] = g;
-            d[2] = r;
-            d[3] = 255;
-            return;
-        }
-        d[0] = uint8_t(std::lround(b * a));
-        d[1] = uint8_t(std::lround(g * a));
-        d[2] = uint8_t(std::lround(r * a));
-        d[3] = uint8_t(std::lround(255 * a));
-    };
+    uint8_t* pixels = bgra.data() + (size_t(kPicturePad) * outW + kPicturePad) * 4;
     if (sw == tw && sh == th) {
         for (int y = 0; y < th; ++y) {
             const uint8_t* row = src + size_t(y) * stride;
+            uint8_t* dst = pixels + size_t(y) * outW * 4;
             for (int x = 0; x < tw; ++x) {
-                const uint8_t* s = row + size_t(x) * 4;
-                writePixel(x, y, s[0], s[1], s[2]);
+                // Capture alpha is unreliable. Use unaligned loads even for a cropped frame.
+                uint32_t pixel;
+                std::memcpy(&pixel, row + x * 4, sizeof(pixel));
+                pixel |= 0xff000000u;
+                std::memcpy(dst + x * 4, &pixel, sizeof(pixel));
             }
         }
     } else {
-        std::vector<int> col(static_cast<size_t>(sw));
-        for (int x = 0; x < sw; ++x)
-            col[size_t(x)] = std::min(tw - 1, int(int64_t(x) * tw / sw));
-        std::vector<uint64_t> rowSum(size_t(tw) * 3, 0);
-        std::vector<uint32_t> rowCount(size_t(tw), 0);
-        auto flushRow = [&](int ty) {
-            for (int tx = 0; tx < tw; ++tx) {
-                const uint32_t n = std::max<uint32_t>(1, rowCount[size_t(tx)]);
-                const size_t idx = size_t(tx) * 3;
-                writePixel(tx, ty, uint8_t(rowSum[idx] / n), uint8_t(rowSum[idx + 1] / n), uint8_t(rowSum[idx + 2] / n));
+        // Invert floor(source * targetSize / sourceSize) once per output edge.
+        // The resulting half-open boxes partition the frame without a per-pixel lookup.
+        auto endOf = [](int i, int srcSize, int dstSize) { return int((int64_t(i + 1) * srcSize + dstSize - 1) / dstSize); };
+        std::vector<int> right(static_cast<size_t>(tw));
+        for (int x = 0; x < tw; ++x)
+            right[size_t(x)] = endOf(x, sw, tw);
+        int top = 0;
+        for (int y = 0; y < th; ++y) {
+            const int bottom = endOf(y, sh, th);
+            uint8_t* dst = pixels + size_t(y) * outW * 4;
+            int left = 0;
+            for (int x = 0; x < tw; ++x) {
+                const int end = right[size_t(x)];
+                uint64_t b = 0, g = 0, r = 0;
+                for (int sy = top; sy < bottom; ++sy) {
+                    const uint8_t* row = src + size_t(sy) * stride;
+                    for (int sx = left; sx < end; ++sx) {
+                        b += row[sx * 4];
+                        g += row[sx * 4 + 1];
+                        r += row[sx * 4 + 2];
+                    }
+                }
+                const auto n = std::max(1, (end - left) * (bottom - top));
+                dst[x * 4] = uint8_t(b / n);
+                dst[x * 4 + 1] = uint8_t(g / n);
+                dst[x * 4 + 2] = uint8_t(r / n);
+                dst[x * 4 + 3] = 255;
+                left = end;
             }
-            std::ranges::fill(rowSum, 0);
-            std::ranges::fill(rowCount, 0);
-        };
-        int curTy = 0;
-        for (int y = 0; y < sh; ++y) {
-            const int ty = std::min(th - 1, int(int64_t(y) * th / sh));
-            while (curTy < ty)
-                flushRow(curTy++);
-            const uint8_t* row = src + size_t(y) * stride;
-            for (int x = 0; x < sw; ++x) {
-                const size_t tx = size_t(col[size_t(x)]);
-                const uint8_t* s = row + size_t(x) * 4;
-                rowSum[tx * 3] += s[0];
-                rowSum[tx * 3 + 1] += s[1];
-                rowSum[tx * 3 + 2] += s[2];
-                ++rowCount[tx];
-            }
+            top = bottom;
         }
-        while (curTy < th)
-            flushRow(curTy++);
     }
+    RoundCorners(pixels, tw, th, outW * 4, radius);
     p.image = IconImage::FromBgra(outW, outH, std::move(bgra));
     if (shadow)
         p.shadow = SoftShadow(tw, th);
@@ -155,13 +160,7 @@ float CornerRadius(HWND window)
 {
     if (IsZoomed(window))
         return 0;
-    static const bool kEleven = [] {
-        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
-        OSVERSIONINFOW v{sizeof(v)};
-        auto get = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
-        return get && get(&v) == 0 && v.dwBuildNumber >= 22000;
-    }();
-    if (!kEleven)
+    if (WindowsBuild() < 22000)
         return 0;
     DWM_WINDOW_CORNER_PREFERENCE pref = DWMWCP_DEFAULT;
     DwmGetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
@@ -257,7 +256,7 @@ WindowPicture TryPrintWindow(HWND window, const RECT& win, const RECT& frame, in
 }
 
 WindowPicture Capture(HWND window, int maxWidth, int maxHeight, float radius, int largeMax, WindowPicture* large, std::unordered_set<HWND>& logged,
-                      WindowFrameCapturer& capturer, HANDLE stopEvent)
+                      WindowFrameCapturer& capturer, HANDLE stopEvent, RECT& frame)
 {
     if (WindowHasHigherIntegrity(window)) {
         RECT win{};
@@ -271,9 +270,11 @@ WindowPicture Capture(HWND window, int maxWidth, int maxHeight, float radius, in
         LogCaptureFailure(logged, window, L"CanPrintWindow false", win.right - win.left, win.bottom - win.top);
         return {};
     }
-    RECT win{}, frame{};
-    if (!GetWindowRect(window, &win) || win.right <= win.left || win.bottom <= win.top)
+    RECT win{};
+    const HWND form = TaskWindowBounds(window, win);
+    if (!form || IsRectEmpty(&win) || (form != window && !CanPrintWindow(form)))
         return {};
+    window = form;
     if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame))) || frame.right <= frame.left || frame.bottom <= frame.top)
         frame = win;
     if (int64_t(win.right) - win.left > 16384 || int64_t(win.bottom) - win.top > 16384)
@@ -563,12 +564,14 @@ void WindowSnapshots::Worker()
             }
         }
         if (isCapture) {
-            WindowPicture large, p = Capture(job.window, job.maxWidth, job.maxHeight, job.radius, job.largeMax, &large, loggedFailures, capturer, stopEvent_);
+            RECT frame{};
+            WindowPicture large,
+                p = Capture(job.window, job.maxWidth, job.maxHeight, job.radius, job.largeMax, &large, loggedFailures, capturer, stopEvent_, frame);
             std::lock_guard g(lock_);
             inFlightWindow_ = nullptr;
             if (stop_ || !notify_)
                 break;
-            done_.push_back(Result{job.window, std::move(p), std::move(large), 0, job.key, job.requestId});
+            done_.push_back(Result{job.window, std::move(p), std::move(large), 0, job.key, job.requestId, frame});
             PostMessageW(notify_, message_, 0, 0);
         } else {
             WindowPicture shrunk = Smaller(*sjob.large, sjob.largeMax);

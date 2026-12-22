@@ -2,7 +2,8 @@
 // of four cells, each module a round button (its symbol; its name and state over it while the pointer
 // is), a tile (a round switch with its name and state, as macOS's tiles) or a wide tile across the row.
 // Stage Manager's goes to the core; the system's switches (shell/quick_toggles) are read when the
-// centre opens and flipped on the slow worker, shown flipped at once; the actions (a screenshot, a
+// centre opens and flipped on the slow worker, shown flipped at once; the VPN module opens its own
+// page with the phonebook's connections (shell/vpn.h); the actions (a screenshot, a
 // recording, the calculator, Windows' Settings) close the centre and start.
 #include "ui/control_center.h"
 #include "design_tokens.h"
@@ -43,6 +44,7 @@ constexpr ModuleSpec kSpecs[] = {
     {L"dnd", Icon::BellOff, L"Do Not Disturb", nullptr, design::kColorIndigo},
     {L"airplane", Icon::Plane, L"Airplane mode", nullptr, design::kColorOrange},
     {L"hideicons", Icon::EyeOff, L"Hide desktop icons"},
+    {L"vpn", Icon::Vpn, L"VPN"}, // not a switch and not an action: its page with the connections
     {L"screenshot", Icon::Scissors, L"Screenshot", L"ms-screenclip:"},
     {L"record", Icon::Record, L"Screen recording", L"ms-screenclip://capture/video?user-agent=Atrium"},
     {L"calculator", Icon::Calculator, L"Calculator", L"calculator:"},
@@ -110,6 +112,9 @@ std::wstring ModuleStateText(const ModuleSpec& spec, bool wide, bool stageOn, bo
         return L"…";
     if (!on)
         return Tr(L"Unavailable");
+    // VPN: one of its connections up, or none (its page says which).
+    if (std::wstring(spec.id) == L"vpn")
+        return *on ? Tr(L"Connected") : Tr(L"Not connected");
     return *on ? Tr(L"On") : Tr(L"Off");
 }
 
@@ -136,6 +141,7 @@ void ControlCenter::SetModules(std::vector<std::wstring> rows, int buttonSize)
     places_ = PlaceControlRows(moduleRowsText_, &count);
     std::erase_if(places_, [](const ControlPlace& p) { return !Spec(p.id); });
     moduleRows_ = count;
+    vpnPlaced_.store(VpnPlaced(), std::memory_order_relaxed);
     if (surface_.Visible())
         Close(); // its size changes: the next opening lays it out anew
 }
@@ -269,7 +275,7 @@ void ControlCenter::ReadModules()
 {
     std::vector<std::wstring> ids;
     for (const ControlPlace& p : places_)
-        if (p.id != L"stage" && !Spec(p.id)->action)
+        if (p.id != L"stage" && p.id != L"vpn" && !Spec(p.id)->action) // VPN's state comes with its list (ReadVpns)
             ids.push_back(p.id);
     if (ids.empty())
         return;
@@ -320,7 +326,7 @@ void ControlCenter::FlipDnd()
         onDnd(want);
     const bool ours = quietIsOurs && quietIsOurs();
     slowWorker_.Post({}, [this, want, ours] {
-        if (!ours && !SetQuietProfile(want ? kQuietProfile : kQuietProfileOff))
+        if (!ours && !SetQuietProfile(want ? QuietProfileOn() : kQuietProfileOff))
             Log(L"control: dnd could not be switched %s in Windows", want ? L"on" : L"off");
         PostResult(WM_CC_MODULES, [&] {
             if (!moduleSlot_)
@@ -334,6 +340,10 @@ void ControlCenter::FlipModule(const std::wstring& id)
 {
     if (const ModuleSpec* spec = Spec(id); spec && spec->action) {
         RunAction(id);
+        return;
+    }
+    if (id == L"vpn") { // the module opens its page, as the connections' tiles do
+        ShowPage(Page::Vpn);
         return;
     }
     if (id == L"dnd") {

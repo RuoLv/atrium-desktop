@@ -154,6 +154,9 @@ TEST(QueryEngineTest, ParsesOperatorsQuotesExclusionsWildcards)
     ASSERT_EQ(q.terms[2].extensions.size(), 2u);
     EXPECT_EQ(q.terms[2].extensions[0], L"doc");
     EXPECT_EQ(q.terms[2].extensions[1], L"docx");
+    const ParsedQuery comma = ParseQuery(L"report ext:doc,docx");
+    ASSERT_EQ(comma.terms.size(), 2u);
+    EXPECT_EQ(comma.terms[1].extensions, q.terms[2].extensions);
     EXPECT_TRUE(q.terms[3].matchPath);
     EXPECT_EQ(q.terms[3].folded, L"\\users\\");
     EXPECT_TRUE(q.terms[4].hasWildcard);

@@ -9,7 +9,7 @@
 namespace atrium {
 
 // Win + key (and Ctrl), as the keyboard would send it: the system's Show Desktop (D) and the like.
-void SendWinShortcut(WORD key, bool ctrl = false);
+bool SendWinShortcut(WORD key, bool ctrl = false);
 
 // The full path of the program that owns `window`; empty when it cannot be read.
 std::wstring ProgramOf(HWND window);

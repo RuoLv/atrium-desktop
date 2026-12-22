@@ -359,6 +359,41 @@ TEST_F(BarPainterRenderTest, BackdropAloneWakesIdleLayerAndManualInkRemovesCorre
     settle();
 }
 
+TEST_F(BarPainterRenderTest, BuiltinPicturesSkipContrastBacking)
+{
+    BarScene scene;
+    scene.windowW = 400;
+    scene.windowH = 90;
+    scene.bar = D2D1::RectF(0, 0, 400, 90);
+    scene.extras = {MakeSlotItem(L"#start", 20, 60, 1), MakeSlotItem(L"#ime", 120, 60, 1)};
+    scene.extras[0].builtinPicture = true;
+    scene.clock = D2D1::RectF(310, 20, 390, 66);
+    Settings settings;
+    settings.transparency = 1;
+    Readback grid;
+    grid.origin = {0, 0};
+    grid.gridW = 4;
+    grid.gridH = 1;
+    grid.cellX = grid.cellY = 100;
+    grid.luma = {0.05f, 0.95f, 0, 0.95f};
+    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, false));
+    double now = 1000;
+    auto step = [&] { return painter_->Animate(scene, now += 17, 1).body; };
+    for (int i = 0; i < 100; ++i)
+        step();
+    EXPECT_FALSE(step());
+    // Only the local luminance of the pack picture changes: if its backing were
+    // computed it would change and wake the body layer.
+    grid.luma[0] = 0.30f;
+    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, true));
+    EXPECT_FALSE(step());
+    // A normal entry in the same spot still takes the contrast plate.
+    scene.extras[0].builtinPicture = false;
+    grid.luma[0] = 0.05f;
+    EXPECT_TRUE(painter_->StatusInk(scene, grid, settings, true));
+    EXPECT_TRUE(step());
+}
+
 TEST_F(BarPainterRenderTest, AllFourBarEdgesRenderNonEmptyValidPremultiplied)
 {
     struct EdgeVariant {

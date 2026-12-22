@@ -1,3 +1,4 @@
+#include "shell/windows_build.h"
 #include "shell/app_catalog.h"
 
 #include "log.h"
@@ -76,15 +77,7 @@ bool SameText(const std::wstring& a, const std::wstring& b)
     return !a.empty() && CompareStringOrdinal(a.c_str(), int(a.size()), b.c_str(), int(b.size()), TRUE) == CSTR_EQUAL;
 }
 
-bool IsWindows11()
-{
-    static const bool kEleven = [] {
-        OSVERSIONINFOW v{sizeof(v)};
-        auto get = reinterpret_cast<LONG(WINAPI*)(OSVERSIONINFOW*)>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
-        return get && get(&v) == 0 && v.dwBuildNumber >= 22000;
-    }();
-    return kEleven;
-}
+bool IsWindows11() { return WindowsBuild() >= 22000; }
 
 void UpdateMaxFileTime(FILETIME& best, const FILETIME& candidate)
 {

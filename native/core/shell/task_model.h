@@ -6,6 +6,7 @@
 #include "icon_image.h"
 #include "pinned_app.h"
 #include "shell/app_processes.h"
+#include "shell/icon_pack.h"
 
 #include <windows.h>
 
@@ -23,6 +24,13 @@ struct IVirtualDesktopManager;
 
 namespace atrium {
 
+// An app with a notification-area icon now.
+struct TaskTrayApp {
+    std::wstring exe;
+    std::wstring packageFamily;
+    bool operator==(const TaskTrayApp&) const = default;
+};
+
 struct TaskItem {
     std::wstring key;   // stable grouping key: lowercase AUMID if known, else lowercase exe path
     std::wstring name;  // pinned name, else window/app display name
@@ -35,6 +43,9 @@ struct TaskItem {
     uint64_t iconVersion = 0;  // changes when the icon should be fetched again
     bool multipleWindows = false;
     uint32_t pid = 0;
+    std::vector<HWND> flashing; // those of `windows` that flash
+    // True while the app has a visible window or a notification-area icon.
+    bool running = false;
 };
 
 bool AllowsMultipleWindows(const PinnedApp& app);
@@ -69,27 +80,46 @@ public:
 
     void SetPins(const std::vector<PinnedApp>& pins);
     void SetShowRunning(bool show);
+    // Apps with a notification-area icon now. A pinned app without windows keeps
+    // its running dot while it has one, and the dot goes with the icon.
+    void SetTrayApps(std::vector<TaskTrayApp> apps);
     // A window flashed for attention (HSHELL_FLASH), also a hidden one (WeChat in the tray flashes
     // its window for a message); called on the UI thread, while that window is not in front.
     void SetOnFlash(std::function<void(HWND)> onFlash);
     void SetOnForeground(std::function<void(HWND)> onForeground);
+    // Top-level windows, including owned flyouts that have no task entry.
+    void SetOnWindowVisibility(std::function<void(HWND, bool)> callback);
 
     // Icon for an item at `sizePx` (square), cached per key and size. Never
     // blocks for long: returns empty until loaded, then onChanged fires.
     IconImage Icon(const std::wstring& key, int sizePx);
+    // The active pack's picture for one of the bar's own entries (#start, #launchpad, …), decoded
+    // off the UI thread and cached per key and size. Empty until loaded; the bar relayouts when it
+    // finishes.
+    IconImage EntryIcon(const std::wstring& key, IconPackSlot slot, int sizePx);
+    // Pictures of the active icon pack replace an app's own icon (docs/ICON-PACKS.md); nullptr
+    // returns to the Windows icons. Applied to every item's next read.
+    void SetIconPack(std::shared_ptr<IconPack> pack);
+    // Every item is read again (a pack was switched): the bar fetches its icons anew.
+    void ReloadIcons();
+    // A bar entry's pack picture was decoded (on the UI thread, after the worker's ready message).
+    void SetOnEntryIconsChanged(std::function<void()> onChanged);
 
     // Left click, like the Windows taskbar: no window -> launch; one window ->
     // minimize if it is the foreground window, otherwise restore and activate;
     // several windows -> activate the next one in turn.
     void Activate(const std::wstring& key, HMONITOR monitor = nullptr); // monitor restricts cycling to this taskbar's windows
-    // Middle click / "new window": start another instance.
-    void Launch(const std::wstring& key);
+    // Middle click / Shift+click: start another instance, or bring the running one forward unless
+    // multiple windows are allowed. `newWindow` (the menu's Open New Window) always starts another.
+    void Launch(const std::wstring& key, bool newWindow = false);
     // Audio sessions follow the actual app behind a pinned launcher, including tray apps.
     // Web apps sharing a browser's audio identity cannot safely be controlled independently.
     std::vector<AppProcessIdentity> AudioTargets(const std::wstring& key) const;
     // End the entire application, including tray processes and child helpers.
     bool CanTerminate(const std::wstring& key) const;
     void Terminate(const std::wstring& key);
+    // A window's own icon (barCombine off): as Activate for an app with that one window.
+    void ToggleWindow(HWND window);
     // One window of a group (the window previews): restore and bring it to the front, or close it.
     static void ActivateWindow(HWND window);
     // Same, without invoking the UI-thread restore animation (safe from StageManager's worker).
@@ -196,12 +226,18 @@ bool TaskWindowIcon(HWND h, int size, IconImage& out);
 TaskPin ResolveTaskPin(const PinnedApp& app);
 
 // Background icon and display-name worker (task_model_icons.cpp).
+struct TaskIconWindow {
+    HWND hwnd;
+    DWORD pid;
+    bool StillOwned() const;
+};
+
 struct TaskIconSource {
     std::wstring aumid, pinPath, exePath;
     std::wstring relaunchIcon, relaunchName;
     bool webApp = false;
     bool installedWebApp = false;
-    std::vector<HWND> hwnds;
+    std::vector<TaskIconWindow> windows;
     std::wstring Signature() const;
 };
 
@@ -214,10 +250,12 @@ public:
     TaskIconWorker(const TaskIconWorker&) = delete;
     TaskIconWorker& operator=(const TaskIconWorker&) = delete;
 
-    IconImage GetOrRequest(const std::wstring& key, int sizePx, const TaskIconSource& source);
+    IconImage GetOrRequest(const std::wstring& key, int sizePx, const TaskIconSource& source, const std::wstring& displayName = {});
+    IconImage GetOrRequestSlot(const std::wstring& key, int sizePx, IconPackSlot slot);
     void RequestName(const std::wstring& key, const TaskIconSource& source);
     void SyncLiveKeys(const std::unordered_set<std::wstring>& liveKeys);
     void RetryFailedIcons();
+    void SetIconPack(std::shared_ptr<IconPack> pack);
     void TakeReady(std::vector<std::wstring>& doneIcons, std::vector<std::pair<std::wstring, std::wstring>>& doneNames);
 
 private:

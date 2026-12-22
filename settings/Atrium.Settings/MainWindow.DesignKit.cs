@@ -24,17 +24,38 @@ public sealed partial class MainWindow
             Loc.T("Widgets, large Control centre icons")),
     ];
 
-    // ---- Icons: every icon of the set, then one icon in the five boxes ----
+    // ---- Icons: the set in the icon library's groups (ICONS.md), then one icon in the five boxes ----
+
+    // The master's file name: DeviceGamepad2 is device-gamepad-2.
+    private static string Stem(Icon icon)
+    {
+        var stem = new System.Text.StringBuilder();
+        foreach (char c in icon.ToString())
+        {
+            if (stem.Length > 0 && (char.IsUpper(c) || char.IsDigit(c))) stem.Append('-');
+            stem.Append(char.ToLowerInvariant(c));
+        }
+        return stem.ToString();
+    }
 
     private static Border IconsCard()
     {
-        var set = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 48, ItemHeight = 48 };
-        foreach (var icon in Enum.GetValues<Icon>())
+        var set = new StackPanel { Spacing = 8 };
+        foreach (var (group, groupZh, icons) in IconData.Meanings)
         {
-            var cell = new Grid { Background = new SolidColorBrush(Colors.Transparent) };
-            cell.Children.Add(new IconView { Icon = icon, Size = IconSize.Lg, Foreground = Tokens.Brush("InkBrush") });
-            ToolTipService.SetToolTip(cell, icon.ToString());
-            set.Children.Add(cell);
+            // The library's own words, in Chinese or English as the documents have them.
+            var header = Text(Loc.Chinese ? groupZh : group, "FootnoteStyle");
+            header.Tag = Loc.Verbatim;
+            set.Children.Add(header);
+            var row = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 48, ItemHeight = 48, Margin = new Thickness(0, 0, 0, 8) };
+            foreach (var (icon, meaning, meaningZh) in icons)
+            {
+                var cell = new Grid { Background = new SolidColorBrush(Colors.Transparent) };
+                cell.Children.Add(new IconView { Icon = icon, Size = IconSize.Lg, Foreground = Tokens.Brush("InkBrush") });
+                ToolTipService.SetToolTip(cell, $"{Stem(icon)} · {(Loc.Chinese ? meaningZh : meaning)}");
+                row.Children.Add(cell);
+            }
+            set.Children.Add(row);
         }
 
         var boxes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 32, Margin = new Thickness(0, 8, 0, 0) };

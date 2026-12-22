@@ -408,7 +408,14 @@ void Canvas::Text(const std::wstring& s, D2D1_RECT_F r, float size, D2D1_COLOR_F
     if (s.empty() || !s_.dwrite_)
         return;
     D2D1_COLOR_F haloInk;
-    c = InkAt(r, c, haloInk);
+    // The ink for what is under the words, not the whole box: a wide box over two backdrops takes the words' side.
+    D2D1_RECT_F under = r;
+    if (!ink.dark.empty() && !wrap) {
+        const float words = std::min(TextWidth(s, size, w), r.right - r.left), spare = (r.right - r.left) - words;
+        under.left += align == 1 ? spare / 2 : align == 2 ? spare : 0;
+        under.right = under.left + words;
+    }
+    c = InkAt(under, c, haloInk);
     if (IDWriteTextFormat* f = Format(size * scale, GlassWeight(size, w), align, wrap)) {
         D2D1_RECT_F p = Px(r);
         if (halo && haloInk.a > 0) { // the bar's halo: a soft copy just below the ink
@@ -471,6 +478,9 @@ void Canvas::Icon(atrium::Icon icon, D2D1_RECT_F r, IconSize size, D2D1_COLOR_F 
 {
     D2D1_COLOR_F haloInk;
     c = InkAt(r, c, haloInk);
+    c.a *= alpha_;
+    if (c.a <= 0.f)
+        return;
     const D2D1_RECT_F p = Px(r);
     const float cx = (p.left + p.right) / 2, cy = (p.top + p.bottom) / 2;
     const IconSize px{size.live * scale, size.stroke * scale};

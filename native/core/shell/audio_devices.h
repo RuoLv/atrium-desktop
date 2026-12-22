@@ -8,10 +8,13 @@
 
 #include "icon_image.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace atrium {
+
+class IconPack;
 
 struct AudioOutput {
     std::wstring id;        // the endpoint's id
@@ -37,7 +40,9 @@ std::vector<AudioOutput> ListAudioOutputs();
 bool SetDefaultOutput(const std::wstring& id);
 // The sessions on the default device, one entry per program; system sounds first.
 // iconPx == 0 reads volume/state only; the caller keeps its existing icons.
-std::vector<AudioApp> ListAudioApps(int iconPx);
+// `pack`: the active icon pack's pictures replace an app's own icon (docs/ICON-PACKS.md); null
+// keeps the Windows icons. May be called on a worker thread: the pack is shareable and thread-safe.
+std::vector<AudioApp> ListAudioApps(int iconPx, const std::shared_ptr<IconPack>& pack = {});
 void SetAppVolume(const std::wstring& key, int percent);
 void SetAppMute(const std::wstring& key, bool mute);
 

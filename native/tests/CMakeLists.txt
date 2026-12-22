@@ -25,6 +25,7 @@ add_executable(atrium_unit_tests
     bar_shutdown.cpp
     buoy_model.cpp
     capture_policy.cpp
+    clipboard_atrium.cpp
     desktop_backdrop_target.cpp
     desktop_icons.cpp
     desktop_shelf.cpp
@@ -52,15 +53,22 @@ add_executable(atrium_unit_tests
     panel_capture_crop.cpp
     parsers.cpp
     persistence_recovery.cpp
+    popup_rect.cpp
     power_card_hit.cpp
     quick_toggles.cpp
     quiet_profile.cpp
     search_query_tests.cpp
     shell_launch.cpp
     shell_taskbar.cpp
+    shellkit_tests.cpp
+    sidebar_model.cpp
     file_search_tests.cpp
+    wsl_search_tests.cpp
+    spotlight_layout.cpp
+    spotlight_results.cpp
     stage_displays.cpp
     stage_excluded.cpp
+    stage_rules.cpp
     stage_scroll.cpp
     stage_watch.cpp
     start_menu_sort.cpp
@@ -68,6 +76,7 @@ add_executable(atrium_unit_tests
     system_search_identity.cpp
     system_settings_parser.cpp
     taskbar_audio.cpp
+    text_selection.cpp
     tray_click.cpp
     tray_host_exit.cpp
     tray_interaction.cpp
@@ -76,6 +85,8 @@ add_executable(atrium_unit_tests
     widget_layout.cpp
     quick_answer.cpp
     tray_protocol.cpp
+    task_split.cpp
+    vpn.cpp
     weather.cpp
     widget_refresh.cpp
     win_key.cpp
@@ -86,6 +97,11 @@ add_dependencies(atrium_unit_tests atrium_indexer)
 gtest_discover_tests(atrium_unit_tests
     DISCOVERY_MODE PRE_TEST
     PROPERTIES LABELS "unit" TIMEOUT 30)
+
+if(NOT ATRIUM_ASAN AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_executable(atrium_search_benchmark search_benchmark.cpp)
+    target_link_libraries(atrium_search_benchmark PRIVATE atrium_core_lib)
+endif()
 
 add_executable(atrium_render_tests
     render/render_test_env.cpp
@@ -163,6 +179,10 @@ gtest_discover_tests(icon_cache_tests
     DISCOVERY_MODE PRE_TEST
     PROPERTIES LABELS "unit" TIMEOUT 20)
 
+add_executable(icon_pack_tests icon_pack.cpp)
+target_link_libraries(icon_pack_tests PRIVATE atrium_core_lib)
+add_test(NAME icon_pack COMMAND icon_pack_tests)
+
 add_executable(panel_fixes_tests gtest_mta_env.cpp panel_fixes.cpp)
 target_link_libraries(panel_fixes_tests PRIVATE atrium_core_lib GTest::gtest_main)
 gtest_discover_tests(panel_fixes_tests
@@ -174,6 +194,13 @@ target_link_libraries(desktop_widgets_lifecycle_tests PRIVATE atrium_core_lib GT
 gtest_discover_tests(desktop_widgets_lifecycle_tests
     DISCOVERY_MODE PRE_TEST
     EXTRA_ARGS --development --data-dir "${CMAKE_CURRENT_BINARY_DIR}/test_data/desktop_widgets_lifecycle"
+    PROPERTIES LABELS "integration" TIMEOUT 30 RESOURCE_LOCK desktop_shell)
+
+add_executable(sidebar_interaction_tests sidebar_interaction.cpp)
+target_link_libraries(sidebar_interaction_tests PRIVATE atrium_core_lib GTest::gtest_main)
+gtest_discover_tests(sidebar_interaction_tests
+    DISCOVERY_MODE PRE_TEST
+    EXTRA_ARGS --development --data-dir "${CMAKE_CURRENT_BINARY_DIR}/test_data/sidebar_interaction"
     PROPERTIES LABELS "integration" TIMEOUT 30 RESOURCE_LOCK desktop_shell)
 
 add_executable(core_exit_tests gtest_mta_env.cpp core_exit.cpp)
@@ -273,3 +300,13 @@ gtest_discover_tests(atrium_index_tests
 # Read-only NTFS MFT indexing and query latency benchmark (not run by ctest).
 add_executable(atrium_index_bench index_bench.cpp)
 target_link_libraries(atrium_index_bench PRIVATE atrium_index psapi)
+
+# Keep relocations for coverage of Release test programs only.
+if(MSVC AND NOT ATRIUM_ASAN)
+    get_property(test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS test_targets)
+        if(target MATCHES "_tests$")
+            target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:/PROFILE>")
+        endif()
+    endforeach()
+endif()

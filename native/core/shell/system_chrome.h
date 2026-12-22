@@ -16,11 +16,13 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace atrium {
@@ -29,10 +31,12 @@ namespace atrium {
 inline constexpr wchar_t kQuietProfile[] = L"Microsoft.QuietHoursProfile.AlarmsOnly";
 inline constexpr wchar_t kQuietProfileOff[] = L"Microsoft.QuietHoursProfile.Unrestricted";
 
-// What SetBannersHidden does to the shell's Do Not Disturb profile. Anything
-// short of alarms-only lets priority notifications through: a "priority only"
-// profile still shows e.g. the AutoPlay toast for a newly inserted drive, which
-// reads as the setting not hiding system banners at all.
+// Windows 11 22H2 replaced Focus Assist with Do Not Disturb. Its selectable
+// on-profile is PriorityOnly. Writing the legacy AlarmsOnly can crash WPN (#464).
+inline constexpr wchar_t kPriorityProfile[] = L"Microsoft.QuietHoursProfile.PriorityOnly";
+inline const wchar_t* QuietTarget(DWORD build) { return build >= 22621 ? kPriorityProfile : kQuietProfile; }
+const wchar_t* QuietProfileOn();
+
 enum class QuietAction {
     None,
     Hide,
@@ -41,20 +45,20 @@ enum class QuietAction {
 
 struct QuietPlan {
     QuietAction action = QuietAction::None;
-    std::wstring profile; // hide: alarms-only; restore: the profile to put back
+    std::wstring profile; // selected target or the profile to put back
     bool owns = false;    // the change is Atrium's, to undo when the setting goes off
 };
 
-inline QuietPlan PlanQuiet(const std::wstring& current, bool hide, bool ours, const std::wstring& before)
+inline QuietPlan PlanQuiet(const std::wstring& current, bool hide, bool ours, const std::wstring& before, const wchar_t* target = kQuietProfile)
 {
     QuietPlan plan;
     if (hide) {
         // Nothing to do when the service is gone or the strict profile is
         // already selected (by Atrium or by the user).
-        if (current.empty() || current == kQuietProfile)
+        if (current.empty() || current == kQuietProfile || current == target)
             return plan;
         plan.action = QuietAction::Hide;
-        plan.profile = kQuietProfile;
+        plan.profile = target;
         plan.owns = true;
         return plan;
     }
@@ -65,12 +69,54 @@ inline QuietPlan PlanQuiet(const std::wstring& current, bool hide, bool ours, co
     return plan;
 }
 
+inline bool QuietProfileChangedByUser(std::wstring_view current, std::wstring_view target, bool ours)
+{
+    return !current.empty() && current != target && (ours || current != kQuietProfile);
+}
+
+// Do Not Disturb: the user's selected profile, e.g.
+// "Microsoft.QuietHoursProfile.Unrestricted"; empty if the service is unavailable.
+std::wstring QuietProfile();
+bool SetQuietProfile(const wchar_t* profile);
+
+// Reads QuietProfile() on a worker thread that owns an MTA COM apartment so
+// periodic enforcement on the UI thread never blocks on out-of-proc COM.
+class QuietProfilePoller {
+public:
+    using QueryFn = std::function<std::wstring()>;
+
+    explicit QuietProfilePoller(QueryFn query = QuietProfile, bool initCom = true);
+    ~QuietProfilePoller();
+    QuietProfilePoller(const QuietProfilePoller&) = delete;
+    QuietProfilePoller& operator=(const QuietProfilePoller&) = delete;
+
+    void Request();
+    std::optional<std::wstring> TakeLatest();
+    void Invalidate();
+    void Stop();
+
+private:
+    void Run();
+
+    QueryFn query_;
+    bool initCom_ = true;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    bool stop_ = false;
+    bool pending_ = false;
+    bool inFlight_ = false;
+    uint64_t generation_ = 0;
+    std::optional<std::wstring> latest_;
+    std::thread thread_;
+};
+
 struct ChromeRecord {
     bool taskbarHidden = false;
     bool autoHide = false;
     bool quiet = false;
     std::wstring quietRestore;
     bool autoPlayBanner = false;
+    bool quietPriority = false; // absent in older recovery records: those wrote AlarmsOnly
 
     bool Empty() const { return !taskbarHidden && !autoHide && !quiet && !autoPlayBanner; }
     bool operator==(const ChromeRecord&) const = default;
@@ -104,6 +150,7 @@ struct BannerChromeState {
 };
 
 struct BannerChromeOps {
+    const wchar_t* target = kQuietProfile;
     std::function<std::wstring()> quietProfile;
     std::function<bool(const wchar_t*)> setQuietProfile;
     std::function<bool()> autoPlayBannerShown;
@@ -271,9 +318,8 @@ public:
     // Irreversible for this instance: disable every hide entry point, then
     // restore Windows before joining workers or waiting for the renderer.
     void RestoreForExit();
-    // Do Not Disturb is in the alarms-only state the setting asks for (whether
-    // Atrium switched it or the user already had it): it must not hide Atrium's
-    // own cards then.
+    // When Windows already suppresses banners or Atrium enabled that mode,
+    // Do Not Disturb should still allow Atrium's own cards.
     bool QuietIsOurs() const { return quietReady_; }
     // From a crash handler: stops hiding, restores our auto-hide change and
     // shows the taskbars (no allocation, no COM).
@@ -298,21 +344,23 @@ private:
     void StopRefit(bool stop);
     void RefitWorker();
     void Watch();
+    void StopWatching();
     ChromeRecord CurrentRecord() const;
     [[nodiscard]] bool SaveRecord(const ChromeRecord& record) const;
     static void CALLBACK OnShow(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
 
     std::atomic_bool autoHideOurs_ = false; // Atrium switched the taskbar to auto-hide
     bool bannersHidden_ = false; // the setting asks for no system banners
-    bool quietReady_ = false;    // Do Not Disturb is alarms-only (ours or already)
+    bool quietReady_ = false;    // Windows banners are suppressed
     bool quietOurs_ = false;     // Atrium changed the profile; restore quietBefore_
     std::wstring quietBefore_;   // the profile Atrium changed it from
+    const wchar_t* quietTarget_ = nullptr; // keep the previous run’s target until recovery finishes
     bool autoPlayBannerOurs_ = false; // Atrium turned the AutoPlay banners off; restore them
     bool autoPlayBannerReady_ = false; // AutoPlay banners are off (ours or already)
     bool exiting_ = false;
     TaskbarReshowGuard reshowGuard_;
     ShellEnforcePolicy enforcePolicy_;
-    HWINEVENTHOOK hook_ = nullptr;
+    HWINEVENTHOOK hook_ = nullptr, locationHook_ = nullptr;
     DWORD hookedPid_ = 0;
     std::map<HWND, RECT> resyncedWork_;
     std::mutex refitMutex_;
@@ -321,11 +369,7 @@ private:
     bool refitPending_ = false;
     std::chrono::steady_clock::time_point refitAt_;
     std::thread refitThread_;
+    QuietProfilePoller quietPoller_;
 };
-
-// Do Not Disturb: the user's selected profile, e.g.
-// "Microsoft.QuietHoursProfile.Unrestricted"; empty if the service is unavailable.
-std::wstring QuietProfile();
-bool SetQuietProfile(const wchar_t* profile);
 
 } // namespace atrium

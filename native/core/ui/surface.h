@@ -242,6 +242,13 @@ public:
             bitmaps_.erase(it);
         }
     }
+    // Drops every image Canvas::Image cached (the active icon pack changed): the bitmaps drawn
+    // before are stale, and the caller paints again, re-reading the icons from the catalog.
+    void ForgetImages()
+    {
+        bitmaps_.clear();
+        bitmapBytes_ = 0;
+    }
 
 private:
     friend class Canvas;
@@ -269,6 +276,7 @@ private:
         return {a.x - r.left, a.y - r.top};
     }
     void SetInk(bool dark, const InkGrid& grid); // WM_GLASS_INK: the inks start fading there
+    void SetHiding(bool hiding);
     void FinishHide();
     int InsetPx() const;
     D2D1_SIZE_U BufferSize() const;

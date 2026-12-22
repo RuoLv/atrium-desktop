@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace atrium::filesearch {
@@ -46,7 +47,10 @@ public:
 
     void Start();
     void Stop();
-    uint32_t Query(std::wstring text, size_t maxResults, bool sortNewestFirst = false);
+    // A mixed search may deliver local results first, then the merged list for the same request.
+    // WSL is searched only with includeWsl, whatever the Windows source; "wsl:" then searches WSL alone.
+    uint32_t Query(std::wstring text, size_t maxResults, bool sortNewestFirst = false, bool includeWsl = false);
+    void ForgetWsl(); // WSL search turned off: drop the cached homes and any search waiting for them
     bool Take(uint32_t requestId, std::vector<Result>& out, uint64_t* totalMatchesOut = nullptr);
     void NoteOpened(const std::wstring& path);
     Status GetStatus() const;
@@ -58,5 +62,9 @@ private:
 
 bool ServiceInstalled();
 bool SetServiceInstalled(HWND owner, bool install);
+
+bool WslInstalled(); // a distribution is registered for this user
+bool IsWslQuery(std::wstring_view text);
+bool IsWslPath(std::wstring_view path);
 
 } // namespace atrium::filesearch

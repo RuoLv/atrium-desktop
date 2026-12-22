@@ -84,12 +84,32 @@ bool BitmapToImage(HBITMAP bmp, IconImage& out)
     return true;
 }
 
+bool ExtractIconResource(const std::wstring& source, int index, int sizePx, IconImage& out);
+
+// AppsFolder may return a small icon on a translucent tile even at large sizes.
+// Use the shortcut's actual resource (including custom icons and nonzero indices).
+bool AppsFolderResource(IShellItemImageFactory* factory, int size, IconImage& out)
+{
+    winrt::com_ptr<IShellItem> item;
+    winrt::com_ptr<IExtractIconW> icon;
+    if (FAILED(factory->QueryInterface(IID_PPV_ARGS(item.put()))) || FAILED(item->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(icon.put()))))
+        return false;
+    wchar_t path[MAX_PATH]{};
+    int index = 0;
+    UINT flags = 0;
+    if (icon->GetIconLocation(0, path, ARRAYSIZE(path), &index, &flags) != S_OK || (flags & GIL_NOTFILENAME))
+        return false;
+    return ExtractIconResource(ExpandEnvPath(path), index, size, out);
+}
+
 // IShellItemImageFactory on a parsing name (path, .lnk or shell:AppsFolder\...).
-bool ShellImage(const std::wstring& parsingName, int size, IconImage& out, bool thumbnail)
+bool ShellImage(const std::wstring& parsingName, int size, IconImage& out, bool thumbnail, bool desktopApp = false)
 {
     winrt::com_ptr<IShellItemImageFactory> factory;
     if (FAILED(SHCreateItemFromParsingName(parsingName.c_str(), nullptr, IID_PPV_ARGS(factory.put()))) || !factory)
         return false;
+    if (desktopApp && AppsFolderResource(factory.get(), size, out))
+        return true;
     const SIIGBF icons[] = {SIIGBF_ICONONLY, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, SIIGBF_BIGGERSIZEOK};
     const SIIGBF pictures[] = {SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK, SIIGBF_RESIZETOFIT, SIIGBF_BIGGERSIZEOK};
     for (SIIGBF flags : thumbnail ? pictures : icons) {
@@ -344,6 +364,78 @@ bool DecodeWicSquareImage(IWICImagingFactory* wic, std::vector<uint8_t>& bytes, 
     if (FAILED(source->CopyPixels(nullptr, stride, static_cast<UINT>(px.size()), px.data())))
         return false;
     out = IconImage::FromBgra(targetSize, targetSize, std::move(px));
+    if (!HasVisibleIconPixels(out)) {
+        out = {};
+        return false;
+    }
+    return true;
+}
+
+bool LoadPictureIcon(const std::wstring& path, int sizePx, IconImage& out)
+{
+    if (path.empty() || sizePx <= 0)
+        return false;
+    const std::wstring file = ExpandEnvPath(path);
+    winrt::com_ptr<IWICImagingFactory> wic;
+    winrt::com_ptr<IWICBitmapDecoder> decoder;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(wic.put()))) || !wic ||
+        FAILED(wic->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, decoder.put())) || !decoder)
+        return false;
+    // An icon file holds the same picture at several sizes: the largest is the one worth drawing.
+    UINT frames = 0;
+    if (FAILED(decoder->GetFrameCount(&frames)) || frames == 0 || frames > 256)
+        return false;
+    winrt::com_ptr<IWICBitmapFrameDecode> best;
+    UINT bestW = 0, bestH = 0;
+    for (UINT i = 0; i < frames; ++i) {
+        winrt::com_ptr<IWICBitmapFrameDecode> frame;
+        UINT w = 0, h = 0;
+        if (FAILED(decoder->GetFrame(i, frame.put())) || !frame || FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0)
+            continue;
+        if (!best || size_t(w) * h > size_t(bestW) * bestH) {
+            best = frame;
+            bestW = w;
+            bestH = h;
+        }
+    }
+    if (!best || bestW > 8192 || bestH > 8192)
+        return false;
+    winrt::com_ptr<IWICBitmapSource> source = best;
+    // A camera's orientation (EXIF): pictures taken by a phone are often stored sideways.
+    WICBitmapTransformOptions turn = WICBitmapTransformRotate0;
+    winrt::com_ptr<IWICMetadataQueryReader> meta;
+    if (SUCCEEDED(best->GetMetadataQueryReader(meta.put())) && meta) {
+        PROPVARIANT v;
+        PropVariantInit(&v);
+        if (SUCCEEDED(meta->GetMetadataByName(L"System.Photo.Orientation", &v)) && v.vt == VT_UI2)
+            turn = v.uiVal == 3 ? WICBitmapTransformRotate180 :
+                   v.uiVal == 6 ? WICBitmapTransformRotate90 :
+                   v.uiVal == 8 ? WICBitmapTransformRotate270 :
+                                  WICBitmapTransformRotate0;
+        PropVariantClear(&v);
+    }
+    if (turn != WICBitmapTransformRotate0) {
+        winrt::com_ptr<IWICBitmapFlipRotator> rotator;
+        if (SUCCEEDED(wic->CreateBitmapFlipRotator(rotator.put())) && SUCCEEDED(rotator->Initialize(source.get(), turn))) {
+            source = rotator;
+            if (turn == WICBitmapTransformRotate90 || turn == WICBitmapTransformRotate270)
+                std::swap(bestW, bestH);
+        }
+    }
+    // The whole picture, scaled to fit a square (never cropped); FitToSquare centres it.
+    const double k = double(sizePx) / double(std::max(bestW, bestH));
+    const UINT dw = std::max(1u, UINT(std::lround(bestW * k))), dh = std::max(1u, UINT(std::lround(bestH * k)));
+    winrt::com_ptr<IWICBitmapScaler> scaler;
+    winrt::com_ptr<IWICFormatConverter> converter;
+    if (FAILED(wic->CreateBitmapScaler(scaler.put())) || FAILED(scaler->Initialize(source.get(), dw, dh, WICBitmapInterpolationModeFant)) ||
+        FAILED(wic->CreateFormatConverter(converter.put())) ||
+        FAILED(converter->Initialize(scaler.get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+        return false;
+    const UINT stride = dw * 4;
+    std::vector<uint8_t> px(size_t(stride) * dh);
+    if (FAILED(converter->CopyPixels(nullptr, stride, UINT(px.size()), px.data())))
+        return false;
+    out = ApplySquircleMaskIfFullBleed(FitToSquare(IconImage::FromBgra(int(dw), int(dh), std::move(px)), sizePx));
     if (!HasVisibleIconPixels(out)) {
         out = {};
         return false;
@@ -917,9 +1009,9 @@ bool LoadShellImage(const std::wstring& parsingName, int sizePx, IconImage& out,
     if (parsingName.empty() || sizePx <= 0)
         return false;
     // A packaged app: its unplated icon, as Windows' taskbar draws it (#245).
-    if (constexpr std::wstring_view kApps = L"shell:AppsFolder\\"; !thumbnail && parsingName.size() > kApps.size() &&
-                                                                   _wcsnicmp(parsingName.c_str(), kApps.data(), kApps.size()) == 0 &&
-                                                                   LoadUnplatedPackageIcon(parsingName.substr(kApps.size()), sizePx, out))
+    constexpr std::wstring_view kApps = L"shell:AppsFolder\\";
+    const bool app = !thumbnail && parsingName.size() > kApps.size() && _wcsnicmp(parsingName.c_str(), kApps.data(), kApps.size()) == 0;
+    if (app && LoadUnplatedPackageIcon(parsingName.substr(kApps.size()), sizePx, out))
         return true;
     if (!thumbnail && !IsVirtualShellTarget(parsingName)) {
         if (IsLink(parsingName))
@@ -927,7 +1019,7 @@ bool LoadShellImage(const std::wstring& parsingName, int sizePx, IconImage& out,
         if (ExtractIconResource(AppExecutable(parsingName), 0, sizePx, out))
             return true;
     }
-    if (!ShellImage(parsingName, sizePx, out, thumbnail))
+    if (!ShellImage(parsingName, sizePx, out, thumbnail, app && parsingName.find(L'!') == std::wstring::npos))
         return false;
     if (!thumbnail)
         out = ApplySquircleMaskIfFullBleed(out);

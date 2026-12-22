@@ -2,7 +2,7 @@
 
 Version 3.1 · December 2026 · [简体中文](DESIGN.md)
 
-Atrium is an interface layer over the Windows desktop: menu bar, taskbar, popups, Stage Manager, Launchpad, Spotlight, widgets, and Settings to configure them. This specification defines their shared design language. Every surface uses the same grid, type scale, colour system, material, shape, icon set and motion system. New surfaces draw values from here first; when no value fits, update this specification instead of inventing a one-off number.
+Atrium is an interface layer over the Windows desktop: menu bar, taskbar, popups, Stage Manager, Launchpad, Spotlight, Sidebar, widgets, and Settings to configure them. This specification defines their shared design language. Every surface uses the same grid, type scale, colour system, material, shape, icon set and motion system. New surfaces draw values from here first; when no value fits, update this specification instead of inventing a one-off number.
 
 ---
 
@@ -147,11 +147,11 @@ Settings and opaque backings (the stand-in colour before glass is ready, tooltip
 
 | Name | Value | Use |
 | --- | --- | --- |
-| Acrylic | #F0F0F0 / #1E1E20, opacity 44% | Menu bar light and dark styles (§11) |
+| Acrylic | #F0F0F0 / #1E1E20, opacity 44% | Menu bar light and dark styles (§12) |
 | Scrim | Black 45% (Launchpad), black 32% (dialogs); #F5F5F5 / #141414 62% (window peek) | Overlays content to highlight the surface in front |
 | Level bar | Fill #FAFBFD, icon #404650; 0.75 #454A55 outline on light glass | Control centre volume and brightness |
 
-Colours for data graphics and effects such as weather and the Moonrise Buoy are specified in their own sections (§12, §13, §16). Every colour value lives under `color` and `surface` in `design-tokens.json`; code defines no separate colour constants, except simulated app icons, album art and illustrative artwork in Settings previews.
+Colours for data graphics and effects such as weather and the Moonrise Buoy are specified in their own sections (§13, §14, §18). Every colour value lives under `color` and `surface` in `design-tokens.json`; code defines no separate colour constants, except simulated app icons, album art and illustrative artwork in Settings previews.
 
 **Contrast.** Primary and secondary text maintain at least 4.5 : 1 contrast against the average colour behind the glass. Contrast is achieved through the halo and automatic ink switching, not by reducing glass transparency.
 
@@ -247,6 +247,8 @@ When space is constrained, L shrinks and a stays positive.
 **Glass merging.** Where two panes of glass merge, they use a C³ smooth minimum P: P(1) = 1/2, P′(1) = 1/2, P″(1) = P‴(1) = 0, P(0) = 1/4.
 
 ### 7 Icons
+
+How icons are drawn, their keylines, names and meanings are in [the icon library](ICONS_EN.md); this section sets the sizes they take in the interface.
 
 #### Icon Box
 
@@ -386,6 +388,8 @@ Taskbar icons add their own deformation on top: hover scales to 1.06 and lifts 1
 
 When multiple states apply simultaneously, precedence is Disabled > Dragging > Pressed > Selected > Hover. Hovering a selected element overlays Hover on top of Accent.
 
+**In-place confirmation.** Transient surfaces (Sidebar, Spotlight, popups, menus) never open a dialog; an irreversible action is confirmed where it was started. After the first click, the button widens at Approach 20/s into the destructive style (Red fill, white text) and reads "Confirm" plus the action, e.g. "Confirm clear". A single Footnote line (Subtext) slides in below the button stating the consequence, and the affected content drops to 60% opacity. A second click within 4 s carries out the action. The button reverts without acting if 4 s pass, the pointer leaves the area, Esc is pressed, the user clicks elsewhere or the surface closes. A second click sooner than the system double-click time after the first does not count. Settings keeps using dialogs for confirmation.
+
 ### 10 Layout
 
 #### Row Heights
@@ -418,11 +422,78 @@ Popups fall into three types, each with its own padding:
 - Sliders extend their hit target by 8 above and below the track.
 - Entries flush with a screen edge extend their hit target to the screen edge so screen corners remain clickable.
 
+### 11 Writing and Terms
+
+Words on screen are part of the design language just as icons are: one thing has one name, said in one voice.
+
+**Voice.**
+
+- Speak to the user directly, as “you”: plain and short, with no exclamation marks, no apologies and no cuteness.
+- Say what something does, result first and condition second: “When on, Spotlight also finds WSL files.”
+- Write only what the user needs; error codes, paths and process names belong in details or the log.
+
+**Buttons and switches.**
+
+- A button names an action with a verb or verb phrase: “Open”, “Clear”, “Reveal”. The main button of a confirmation names the action (“Delete”, “Remove”), never “OK”; dismiss with “Cancel”, finish editing with “Done”.
+- A switch's title names the thing or the state it turns on (“Show on the taskbar”, “Search WSL files”), not “Enable …”; its note says what happens when it is on.
+- An action that loses content says so: “Clear 4 items from the Shelf”.
+
+**Status and errors.** Say what happened, then what to do: “No WSL matches. Check that a distribution is running.” Ongoing work starts with a verb in -ing and ends with an ellipsis: “Searching WSL…”.
+
+| Format | Rule |
+| --- | --- |
+| Punctuation | Chinese uses full-width punctuation; English and digits inside Chinese stay half-width |
+| Spaces | A space between Chinese and English or digits (“30 秒”, “WSL 文件”); none next to full-width punctuation |
+| Ellipsis | One character, “…”, never three dots |
+| Numbers | Digits; groups of three with commas from four digits (1,234); the percent sign follows the number (45%) |
+| Time | “2m ago” within an hour, “10:24” today, “Yesterday 10:24”, then “Dec 3”; Chinese “N 分钟前”, “10:24”, “昨天 10:24”, “12月3日” |
+| Shortcuts | In the interface, English key names, capitalised, joined by + without spaces (Ctrl+Alt+V) and drawn as the control library's keycaps; in documents, spaces around + (Ctrl + Enter) |
+| Proper names | Windows, WSL, Atrium and app names stay as written and are not translated |
+
+**English.** Titles, buttons and menu items use sentence case; only proper names and the module names below capitalise each word. British spelling (colour, favourite); no comma before the last item of a list.
+
+**Localization.** A string's key is its English text. When one English word means different things in different places, a context tells them apart (`Tr(L"Clear", L"sidebar")`, `Clear#sidebar` in the language files) rather than one translation serving both. Proper names are not in the language files; the interface draws them as written.
+
+**Terms.** The names of modules and surfaces are proper names, paired one to one between Chinese and English, never swapped for synonyms:
+
+| 中文 | English | Not |
+| --- | --- | --- |
+| 菜单栏 | Menu bar | Top bar, status bar |
+| 任务栏 | Taskbar | Dock |
+| 侧边栏 | Sidebar | Drawer, side panel |
+| 小组件 | Widgets | Gadgets |
+| 台前调度 | Stage Manager | Window groups |
+| 启动台 | Launchpad | App library |
+| 聚焦搜索 | Spotlight | Global search |
+| 控制中心 | Control Center | Quick settings |
+| 通知 | Notifications | Notification Center |
+| 开始菜单 | Start menu | Start screen |
+| 托盘 | Tray | System tray, notification area |
+| 状态栏 | Status bar | Only the system usage on the menu bar, never the menu bar itself |
+| 正在播放 | Now Playing | Media controls |
+| 文件堆栈 | File Stacks | Folder stacks |
+| 设置中心 | Settings | Settings app, Control Panel; Windows' own is “Windows Settings” |
+| 玻璃 | Glass | Frosted glass |
+| 材质 | Material | Theme |
+| 增强搜索 | Enhanced search | Index service |
+| 剪贴板 | Clipboard | Pasteboard |
+| 最近打开 | Recent files | History |
+| 中转站 | Shelf | Holding area, tray |
+| 勿扰模式 | Do Not Disturb | Silent mode |
+| 最佳匹配 | Top Hit | Best result |
+| 已固定 | Pinned | Sticky |
+| 在文件夹中显示 | Reveal | Open file location, Show in File Explorer |
+| 移除 | Remove | Delete (when only the entry goes and the file stays; "Delete" is only for really deleting a file or data) |
+| 系统剪贴板 | System clipboard | Windows clipboard history (as the source's name in Settings) |
+| Atrium 剪贴板 | Atrium clipboard | Own clipboard, local clipboard |
+| 存入中转站 | Add to Shelf | Pin, favourite |
+| 打开新窗口 | Open New Window | Open new instance, launch another instance (the setting "Allow multiple windows" aside) |
+
 ---
 
 ## Components
 
-### 11 Menu Bar
+### 12 Menu Bar
 
 A 24-tall strip along the top of the screen. On the left sit the three titles Atrium, Settings and Files; on the right sit status entries, with kept app icons to the left of the status entries.
 
@@ -458,6 +529,8 @@ A 24-tall strip along the top of the screen. On the left sit the three titles At
 - Network speed: "↓ 1.8 MB/s  ↑ 12 KB/s" on one line, values left-aligned directly after their arrows.
 - Tooltip: the control library's tooltip, 4 from the bar.
 - When a kept app has new messages, the control library's attention dot (Red, pulsing) appears at the top-right corner of its icon.
+- A kept app with a tray icon shows that icon; without one, the app's own icon, and a click starts it. Optional "Only show running apps" (`menuBarAppsRunningOnly`): without a tray icon it takes no place, keeping its pin and order, and comes back to its place with its tray icon. At most 16 kept apps.
+- **Dragging:** a tray panel icon dragged onto the menu bar becomes a kept app where it is dropped; a kept app dragged along the menu bar changes places. A drag starts past the system drag threshold; the icon follows the pointer, a gap opens at the drop point and the icons either side slide apart; on release the icon settles into the gap in 180 ms. Dropped off the bar, already kept, or with 16 kept, nothing changes and the icon returns. With Windows animations off there is no sliding or settling.
 
 #### Styles
 
@@ -467,13 +540,13 @@ A 24-tall strip along the top of the screen. On the left sit the three titles At
 | Light | Acrylic #F0F0F0 (44%), 0.5 bottom Divider | Dark ink |
 | Dark | Acrylic #1E1E20 (44%), 0.5 bottom Divider | Light ink |
 
-Optional monochrome mode desaturates app and tray icons to match text ink. The menu bar steps aside while a full-screen app runs; resting the pointer at the top edge slides it out, retracting 450 ms after the pointer leaves by more than 8.
+Optional monochrome mode desaturates app and tray icons to match text ink. Visibility follows three settings: `menuBarAutoHide` defaults to always visible (`never`, reserving the top strip so maximised windows end below it), with `fullscreen` (steps aside for maximised, tiled or full-screen windows without reserving a strip) and `always` (always hidden); in `never` mode `menuBarFullscreenHide` (on by default) steps the bar aside for full-screen apps such as video or F11, while games and exclusive full-screen always hide it; `menuBarDodge` (off by default) also steps aside in `never` or `fullscreen` mode whenever an ordinary window overlaps the strip. While stepped aside, resting the pointer at the top edge slides it out, retracting 450 ms after the pointer leaves by more than 8.
 
 #### Popups
 
-Panels opened from menu bar entries share the same glass and structure as the control centre: weather opens the weather page (§13), network speed opens the network page (the contents of the Medium network widget), and other entries follow their respective sections.
+Panels opened from menu bar entries share the same glass and structure as the control centre: weather opens the weather page (§14), network speed opens the network page (the contents of the Medium network widget), and other entries follow their respective sections.
 
-### 12 Taskbar
+### 13 Taskbar
 
 #### Dimensions
 
@@ -501,6 +574,7 @@ Convert screen resolution to logical width W = horizontal pixels / scale factor,
 - **Name bubble:** the control library's tooltip, with a 4 tail pointing at the icon, 8 from the icon; appears after 450 ms hover.
 - **Badges:** App unread counts use the control library's count badge (Red); the notifications entry uses Accent; height = max(16, icon × 0.44).
 - **Running indicator:** Dot beneath the icon, diameter 4.6 for the active window and 3.8 for others (Text and Faint); white when requesting attention.
+- **Uncombined windows** (optional): each window of an app has its own icon, after the app's first icon in the order the windows appeared; a pinned app's first window takes its pinned place. A click brings that window forward (minimizes it when it is already in front), the preview shows only that window, and the tooltip is the window's title; the context menu is the app's, and Close Window closes only that one. Attention lights only that window's icon; the unread badge stays on the first icon. Only an app's first icon can be dragged; its other windows follow.
 - **Hover:** Plate and magnification follow the control library's state rates (20/s in, 11/s out).
 
 #### Status Entry
@@ -559,7 +633,7 @@ When switching input methods, a liquid-glass bubble emerges at the bottom centre
 
 Bubble diameter is 64; rapid switches merge new smaller bubbles, growing the diameter logarithmically up to 102. Uses the popup glass and ink. Suppressed while the taskbar is visible (the glyph is already on the bar).
 
-### 13 Popups
+### 14 Popups
 
 Popups sit 12 above the bar and stay within the workspace. The start menu aligns to the bar's left edge (or horizontally centred by option); tray, control centre, calendar and notifications align to the bar's right edge. Popup corner radius follows the bar.
 
@@ -590,6 +664,7 @@ Popups sit 12 above the bar and stay within the workspace. The start menu aligns
 | Sub-pages | Header 56, footer 44, section 32, list row 44, per-app volume row 56; switching between home and sub-pages takes 320 ms Ease Out as panes of glass merge into one |
 | Wi‑Fi | Selecting a secured network expands a card below with the control library's password field and a "Connect" button; errors use an inline notice |
 | Cast | One tile (height 72) for each of the four projection modes, illustrating two displays |
+| VPN | The tile and round button are not switches — clicking opens the VPN sub-page; fills with Accent when any connection is up, with "Connected" or "Not connected" on the tile's state line. Each sub-page row (height 44) shows the connection name and state (Connected, Not connected, Connecting…, Disconnecting… or a plain failure reason) with a small "Connect" or "Disconnect" button on hover; when none exist, uses the control library's empty state (`vpn` icon, "No VPN connections", and a note that only VPNs added in Windows Settings appear here), keeping the "VPN settings" footer link |
 
 #### Calendar
 
@@ -614,7 +689,7 @@ Width 384, card gap 8.
 
 #### Tray
 
-Each icon cell 40, icon 20, divider 12; at most 6 columns, balancing row lengths (13 items lay out as 5, 5, 3), at least 4 columns, last row left-aligned. Padding follows panel radius as clamp(0.65 R, 14, 22). Icon tooltips use the control library's tooltip; an attention dot appears at the top-right corner when an app requests attention. A "System tray" entry sits along the bottom.
+Each icon cell 40, icon 20, divider 12; at most 6 columns, balancing row lengths (13 items lay out as 5, 5, 3), at least 4 columns, last row left-aligned. Padding follows panel radius as clamp(0.65 R, 14, 22). Icon tooltips use the control library's tooltip; an attention dot appears at the top-right corner when an app requests attention. A "System tray" entry sits along the bottom. An icon can be dragged onto the menu bar to keep it there (§12).
 
 #### Window Preview
 
@@ -647,17 +722,19 @@ Panel opened from the menu bar's weather entry: width 336, module padding 12.
 | Forecast | Section 32 + 32 per day: weekday, 20 graphic, low, range bar (width 140, height 5, shared weekly scale), high |
 | Footer | 44: "Open Weather" link |
 
-Weather graphics and range bar colours match the weather widget (§16); today's bar marks the current temperature with a double-ring dot: #1C2333 55% outer ring and white centre on light glass, white outer ring and #1C2333 90% centre on dark glass.
+Weather graphics and range bar colours match the weather widget (§18); today's bar marks the current temperature with a double-ring dot: #1C2333 55% outer ring and white centre on light glass, white outer ring and #1C2333 90% centre on dark glass.
 
 #### Context Menu
 
 The control library's menu: width 200–320, corner radius 20, padding 4, menu items 32-tall capsules.
 
+An app icon's menu starts with the app's name (a header, not clickable). With no window open the next item is "Open"; with a window open it is "Open New Window", which always starts the app again, whether or not it allows multiple windows. "Allow multiple windows" decides only whether a middle click or Shift+click opens another window or brings the running one forward.
+
 #### File Stacks
 
 Fan: icon 40, step 48, fanning along an arc of radius 1000 over 340 ms Ease Out Back(1.25) with a 22 ms stagger per item; collapses over 170 ms. Column: width 256, row 44, icon 24, padding 8, staggered entrance over 240 ms with a 14 ms stagger per item. Name capsule height 28, horizontal padding 12, 8 from the icon. Empty folders show an empty state with an "Open folder" button.
 
-### 14 Stage Manager
+### 15 Stage Manager
 
 Stage Manager uses no glass or backing plate; each window is a card. The strip has two modes: always visible (stays on the side, hiding when a window is maximised or fills the screen) and hover reveal (hidden at rest, sliding out when the pointer touches the screen edge).
 
@@ -676,7 +753,14 @@ Stage Manager uses no glass or backing plate; each window is a card. The strip h
 | Slide out from edge | 380 ms cubic Ease Out, staggered 32 ms top to bottom, rotating from 56° to 22°; retract 210 ms |
 | Window fly in / out | 460 ms; restores window at 86% on return, fading snapshot out over 150 ms after landing |
 
-### 15 Launchpad and Spotlight
+**What changes the stage.** When a window of another app comes to the front, its set takes the stage and the previous set goes to the strip, with these exceptions:
+
+- While a mouse button is held (dragging a file or a window, snapping, rubber-band selecting), the stage stays as it is; on release the front window is looked at again and the stage changes only if it really is another app.
+- System overlays never take the stage or push its windows away: Snap Assist, the share tray shown while dragging files, Alt+Tab, Task View, the Start menu, the input switcher, notifications and the like. Atrium's own surfaces take no part either.
+- Split screen: a window that comes to the front snapped or arranged, while a snapped window is on the stage, joins the current set instead of replacing it. The set goes to the strip as one card and comes back together in the same layout; a Windows snap group takes the stage as a whole.
+- Holding a dragged file over a card in the strip for 600 ms brings that set to the stage so the file can be dropped into it.
+
+### 16 Launchpad and Spotlight
 
 **Launchpad.** Roughly two-thirds of the workspace, within 680–960 × 480–656, 24 from the screen edge, corner radius at least 24; may also fill the screen (corner radius 0, optional 45% black scrim with ink fixed to light).
 
@@ -698,15 +782,75 @@ When loading the app list takes longer than 150 ms, the control library's spinne
 | Part | Specification |
 | --- | --- |
 | Input | Large field 56 using Title; three scope buttons on the right (Apps, Files, Settings), 32 round chips at pitch 36 |
+| Source filter | Shown below the field only in Files scope when WSL is installed and WSL search is on: 24 compact chips (All · Windows · WSL, gap 4, bottom gap 8, left-aligned with result icons, divider below the row); typing a `wsl:` prefix selects WSL automatically |
 | Results | Row 40, icon 24, row inset 8; maximum height 600, tracking content height at Approach 70/s |
 | Sections | Header 24 (Footnote Semibold Subtext); a small "Show all" button appears on the right when items exceed the limit |
 | Answers | Calculations and unit conversions: calculator icon, answer in Title Semibold followed by "= expression" in Body Subtext; when selected, "Enter to copy" appears on the right |
-| Files | Hovered or selected rows show a trailing 24 icon button to reveal in File Explorer |
+| Files | Hovered or selected rows show a trailing 24 icon button for Reveal |
 | Footer | 28: result count on the left, keyboard hints on the right (the control library's keyboard shortcut) |
 
 Selected rows use Accent fill, and buttons inside them use the OnAccent style.
 
-### 16 Widgets
+### 17 Sidebar
+
+Sidebar is a single sheet of glass along one edge of the screen holding temporary items in transit: clipboard history, recently opened files and the Shelf. Each of the three sections toggles independently in Settings, with at least one always enabled; they share one search field and one item style. Every item in Sidebar can be dragged straight out — that is its main use.
+
+**Position and shape.** Right edge (default) or left edge; inset 12 from the screen edge, menu bar and taskbar, with height equal to the workspace less the menu bar and taskbar, minus 24. One sheet of glass, width 384, corner radius 24, padding 16 (content width 352). When Stage Manager is on, Sidebar never sits on the same side as Stage Manager's cards.
+
+| Part | Specification |
+| --- | --- |
+| Search | Top 40 search field (the control library's field, the same text input as Spotlight) with a 16 `search` icon on the left and the placeholder "Search"; filters all sections at once: Clipboard by text and file names, Recent files and Shelf by file name. A section with no match shows "No matches". Sections begin 12 below |
+| Section header | 32: title (Footnote Semibold, Subtext), count and size on the left ("Clipboard 128 · 2.3 MB", count and size in Footnote, Faint); a "Clear" text button and a 16 collapse chevron on the right; clicking the header collapses the section down to its header row |
+| Splitter | 1-wide Divider between sections with a 4 hit margin above and below; hovering reveals a centred 32 × 4 capsule grip to drag vertically and redistribute heights, remembering the ratio |
+| Heights | Defaults to a 5 : 3 : 2 split across Clipboard, Recent files and Shelf; Shelf always keeps room for at least one row of tiles; collapsed or disabled sections yield their height |
+| Scrolling | Each section scrolls its own body while its header stays fixed; 16 vertical edge fades appear when content overflows. The floating scrollbar matches Spotlight and sits in the glass's 16 right padding, never over items or their hover plates |
+| Clipboard | Cards: Card fill, corner radius 8, padding 12, gap 8. Text in Body up to 3 lines, ending in "…" when cut; images span full width, max height 160, corner radius 4; files show a 32 icon, name and folder, with "and N more" after the name for several files. Bottom metadata line: 16 content-type icon (text `note`, image `photo`, file `file`) and "Type · time" (Footnote, Subtext), e.g. "Text · 2m ago". Hover shows the actions (below) at the right end of the metadata line, never over the content. Clicking puts the entry back on the clipboard and pastes into the previous window |
+| Recent files | Two-line 56 rows: 32 icon, Body name, second line "Folder · time" (Footnote, Subtext); grouped under Today, Yesterday, This week and Earlier with 32 group headers. On hover the name makes room and the actions appear at the end of the row. Clicking opens the file in its default app |
+| Shelf | 4-column grid of 82 × 96 tiles with gap 8: 56 icon or thumbnail above, single-line Footnote label below. When empty, shows a dashed "Drop here to hold" frame (the control library's add tile). Dragging something over Sidebar highlights Shelf with a 2-wide Accent outline. Hover shows a 20 round Remove button at the tile's top-right corner. Clicking opens the item in its default app |
+| Actions | 24 icon buttons (Tinted), gap 4, right to left: Remove (`x`), Add to Shelf (`inbox`, not on Shelf's own items), Reveal (`folder-open`, files only). Shown on hover only |
+| Empty states | The control library's empty state. With Windows clipboard history off, it adds an "Open Windows Settings" button; with Windows' "Show recently opened items" off, Recent files adds the same button |
+
+**Clipboard source.** One of two, chosen in Settings:
+
+| Source | Description (as written in Settings) |
+| --- | --- |
+| System clipboard (default) | Synced with Win+V. Up to 25 items; text and images up to 4 MB; no files |
+| Atrium clipboard | Kept on this PC with a limit you choose; text, images and files; not synced with Win+V |
+
+The Atrium clipboard keeps 100, 200 (default), 500 or 1,000 items, dropping the oldest beyond that; items added to Shelf do not count. Text and images are stored as they are on this PC (files by path only); memory holds only the thumbnails in view. Content copied with a "do not record" mark (password managers and the like) is not recorded, nor is an image over 16 MB. Settings offers "Pause recording" and shows the space used. Switching source never changes Windows' own clipboard history setting.
+
+**Recent files source.** The same list as File Explorer's "Recent", in the system's order without re-sorting; File Explorer gives only the latest twenty or so, and the system's Recent folder fills the rest by time. Limited to 50, 100 (default) or 200 items. Files opened through Atrium (Spotlight, Sidebar, File Stacks) are added to that list too.
+
+**Remove and clear.** Removing in Sidebar never deletes the file itself:
+
+| Section | Remove | Clear |
+| --- | --- | --- |
+| Clipboard | Takes this entry out of clipboard history; with the system clipboard it also leaves Win+V | In-place confirmation: "Your Win+V history is cleared too." (Atrium clipboard: "All saved clipboard history is deleted.") |
+| Recent files | Takes it out of "Recent"; it also leaves File Explorer | In-place confirmation: "File Explorer's 'Recent' is cleared too. Your files are not affected." |
+| Shelf | Takes only this item out; the file stays where it is | In-place confirmation: "The N items on the Shelf are removed. Your files are not affected." |
+
+Removing one entry asks for no confirmation; clearing uses the control library's in-place confirmation (§9).
+
+**Size.** Clipboard: for the Atrium clipboard, the space its storage really takes; for the system clipboard, the sum of the entries' sizes, prefixed with "About". Recent files and Shelf: the total size of the files listed, folders counted recursively, worked out in the background with only the count shown until it is done; files that are missing or out of reach are left out; a folder over 10,000 entries stops the count and the size is prefixed with "About". Sizes use KB, MB and GB with one decimal.
+
+**Dragging out.** Pressing an item and moving past the system drag threshold starts a drag; otherwise it is a click. Dragging uses the system's drag and drop (as File Explorer does, with the system drag image) and allows copy or link only, never move, so dropping elsewhere never moves the original file.
+
+| Item | What is dragged |
+| --- | --- |
+| Files (all three sections) | The files themselves, one or several |
+| Clipboard text | The text |
+| Clipboard image | Both the image and a temporary PNG file: an image in a document or chat, a file in a folder |
+
+Dropping on Shelf's grid adds to Shelf (as a reference; the file does not move), and so does dropping files from File Explorer. Sidebar stays open throughout a drag and applies its usual rules after the drop.
+
+| Interaction | Specification |
+| --- | --- |
+| Reveal | Dwell the pointer against the chosen screen edge for 250 ms, or push further outwards; inactive over full-screen windows; also opens by keyboard shortcut |
+| Focus | When revealed from the edge it takes no focus and the window in front keeps typing; clicking the search field or opening by shortcut gives Sidebar focus with typing going to the search field. Esc first clears the search, then closes |
+| Dismiss | When edge-revealed, hides 400 ms after the pointer leaves; when opened by shortcut, click outside or press Esc; never dismisses during a drag or an in-place confirmation |
+| Motion | Slides in from its edge over 280 ms cubic Ease Out while fading in; retracts in 200 ms; no rotation, staying distinct from Stage Manager's angled cards |
+
+### 18 Widgets
 
 #### Grid
 
@@ -746,7 +890,7 @@ Other widgets:
 
 When no data is available (no network, no devices, no photos), widgets show the control library's empty state. Rings and progress bars use the control library's ring and progress bar; buttons, check boxes and scrollbars inside widgets all come from the control library.
 
-### 17 Settings
+### 19 Settings
 
 Settings is Atrium's only regular window: a fixed top bar above three columns—navigation, workspace and inspector.
 
@@ -778,18 +922,20 @@ Settings is Atrium's only regular window: a fixed top bar above three columns—
 
 Settings and the native interface share one definition of every control ([control library](CONTROLS_EN.md)). Supplementary notes for individual options live in tooltips and never occupy row space; notes affecting a whole group or needing to be seen beforehand sit below the group in Footnote Subtext.
 
+The App icons page has no live preview: the workspace is the grid of icon pack cards, each showing a few of its pictures as thumbnails; picking a card switches to that pack and the desktop icons update at once.
+
 ---
 
 ## Quality
 
-### 18 Performance
+### 20 Performance
 
 - At 60 Hz a frame budget is 16.7 ms. Popup rendering takes at most 4 ms per frame; consecutive frames during animation stay within 20 ms.
 - Bars, glass and popups render independently: popup updates do not redraw the bar; unchanged backgrounds do not redraw glass.
 - Motion is frame-rate independent: dropped frames never slow an element down, only skip intermediate frames.
 - Runs smoothly on integrated graphics, 4 GB RAM and 60 Hz displays: popups render on the CPU and release on close; widgets may switch to a static wallpaper backdrop that recomposites only when the wallpaper changes.
 
-### 19 Checklist
+### 21 Checklist
 
 - [ ] Dimensions come from this specification or can be written as a derived formula.
 - [ ] Spacing is on the spacing scale; other independent dimensions sit on the 4 DIP grid.

@@ -122,7 +122,7 @@ Surface::~Surface()
     std::erase(g_all, this);
     if (hwnd_) {
         if (g_host)
-            g_host->SetPanel(GlassPanel{hwnd_}); // not visible: removes the layer
+            g_host(GlassPanel{hwnd_}); // not visible: removes the layer
         KillTimer(hwnd_, kHideTimer);
         KillTimer(hwnd_, kGlassWaitTimer);
         KillTimer(hwnd_, kPresentFallbackTimer);
@@ -137,12 +137,13 @@ Surface::~Surface()
 
 void Surface::SetGlassHost(GlassHost* host)
 {
+    const bool changed = g_host != host;
     g_host = host;
     const std::vector<Surface*> surfaces = g_all;
     for (Surface* s : surfaces) {
         if (std::ranges::find(g_all, s) == g_all.end())
             continue;
-        if (s->presentPending_) {
+        if (changed && s->presentPending_) {
             if (s->hwnd_)
                 KillTimer(s->hwnd_, kPresentFallbackTimer);
             s->Present();
@@ -253,7 +254,7 @@ void Surface::PublishPanel()
     p.rippleX = rippleX_;
     p.rippleY = rippleY_;
     p.rippleMs = rippleMs_;
-    g_host->SetPanel(p);
+    g_host(p);
 }
 
 void Surface::StartGlassWait()
@@ -440,7 +441,7 @@ LRESULT CALLBACK Surface::Proc(HWND h, UINT m, WPARAM w, LPARAM l)
     auto* self = reinterpret_cast<Surface*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     if (!self)
         return DefWindowProcW(h, m, w, l);
-    if (self->clickThrough_ && m == WM_NCHITTEST)
+    if ((self->clickThrough_ || self->hiding_) && m == WM_NCHITTEST)
         return HTTRANSPARENT;
     if (self->HandleFrameMessage(m, w))
         return 0;
@@ -575,8 +576,8 @@ void Surface::Show(RECT rect, bool activate, POINT anchor, bool pop, bool raiseT
     Place(rect, !raiseTopmost);
     anchor_ = anchor;
     const bool wasVisible = visible_;
-    bool wasHiding = hiding_;
-    hiding_ = false;
+    const bool wasHiding = hiding_;
+    SetHiding(false);
     if (!visible_) {
         visible_ = true;
         failedFrames_ = 0;
@@ -668,12 +669,28 @@ void Surface::ReserveResize(D2D1_SIZE_F sizeDip)
     }
 }
 
+void Surface::SetHiding(bool hiding)
+{
+    if (std::exchange(hiding_, hiding) == hiding || clickThrough_ || desktopLayer_)
+        return;
+    // HTTRANSPARENT only forwards hits within this thread. Let clicks reach
+    // other applications throughout the closing animation (#471).
+    constexpr LONG_PTR kClickThrough = WS_EX_TRANSPARENT | WS_EX_LAYERED;
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
+    SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, hiding ? ex | kClickThrough : ex & ~kClickThrough);
+    if (hiding)
+        SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
+}
+
 void Surface::Hide(bool animate)
 {
     KillTimer(hwnd_, kGlassWaitTimer);
     KillTimer(hwnd_, kPresentFallbackTimer);
-    if (!visible_)
+    if (!visible_) {
+        if (!animate && hiding_)
+            FinishHide();
         return;
+    }
     visible_ = false;
     presentPending_ = false;
     presentedWindow_ = {};
@@ -685,7 +702,7 @@ void Surface::Hide(bool animate)
         FinishHide();
         return;
     }
-    hiding_ = true;
+    SetHiding(true);
     ++pop_;
     popOpen_ = false;
     PopVisual(shared_->dcomp.get(), visual_.get(), false, float(PopOrigin(anchor_).x), float(PopOrigin(anchor_).y));
@@ -698,10 +715,10 @@ void Surface::FinishHide()
     KillTimer(hwnd_, kHideTimer);
     KillTimer(hwnd_, kGlassWaitTimer);
     KillTimer(hwnd_, kPresentFallbackTimer);
-    hiding_ = false;
     visible_ = false;
     glassReady_ = false;
     ShowWindow(hwnd_, SW_HIDE);
+    SetHiding(false);
     PublishPanel(); // not visible: the glass layer goes too
     ResetDevice();  // the swap chain is recreated on the next Show
 }

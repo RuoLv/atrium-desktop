@@ -18,7 +18,7 @@ inline constexpr uint32_t kWireHeaderVersion = 1u;
 inline constexpr uint32_t kProtocolVersionV1 = 1u;
 inline constexpr uint32_t kProtocolVersion = 2u;
 // Bumped whenever indexer behavior changes; parsed by native/indexer/CMakeLists.txt for VERSIONINFO.
-inline constexpr uint32_t kIndexerBuild = 4u;
+inline constexpr uint32_t kIndexerBuild = 5u;
 inline constexpr uint32_t kMaxQueryResults = 200u;
 inline constexpr uint32_t kMaxQueryTextChars = 4096u;
 inline constexpr uint32_t kMaxPathChars = 32768u;

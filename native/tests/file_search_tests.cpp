@@ -442,6 +442,10 @@ TEST(FileSearchClientTest, FallbackUserFoldersParityPinyinTypoFiltersDepthAndFre
     ASSERT_EQ(typo.size(), 1u);
     EXPECT_EQ(typo[0].path, desktopKernel.wstring());
 
+    // A WSL-only query must not return Windows files when enhanced search is off.
+    EXPECT_TRUE(runQuery(L"wsl:").empty());
+    EXPECT_TRUE(runQuery(L"wsl: ext:pdf").empty());
+
     // 3. Filters: size:, dm:, ext:, *.ext, folder:, !folder:, path substring.
     const std::vector<Result> big = runQuery(L"size:>10kb");
     ASSERT_EQ(big.size(), 1u);

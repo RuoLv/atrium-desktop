@@ -186,6 +186,7 @@ void ReadBarSettingsJson(const json::JsonObject& o, Settings& s)
     flag(L"showDesktop", s.showDesktop);
     flag(L"autoWidth", s.autoWidth);
     flag(L"showRunning", s.showRunning);
+    flag(L"barCombine", s.barCombine);
     num(L"notifyTimeout", s.notifyTimeout);
     num(L"taskbarAppVolumeStep", s.taskbarAppVolumeStep);
     flag(L"notifyAlways", s.notifyAlways);
@@ -317,7 +318,19 @@ void ReadExtrasSettingsJson(const json::JsonObject& o, Settings& s)
     flag(L"launchpadHideLabels", s.launchpadHideLabels);
     flag(L"spotlight", s.spotlight);
     flag(L"showSpotlight", s.showSpotlight);
+    flag(L"spotlightWsl", s.spotlightWsl);
     str(L"spotlightShortcut", s.spotlightShortcut);
+    flag(L"sidebar", s.sidebar);
+    flag(L"sidebarOnLeft", s.sidebarOnLeft);
+    flag(L"sidebarClipboard", s.sidebarClipboard);
+    flag(L"sidebarRecent", s.sidebarRecent);
+    flag(L"sidebarShelf", s.sidebarShelf);
+    str(L"sidebarShortcut", s.sidebarShortcut);
+    str(L"sidebarClipboardSource", s.sidebarClipboardSource);
+    str(L"sidebarClipboardLimit", s.sidebarClipboardLimit);
+    flag(L"sidebarClipboardPaused", s.sidebarClipboardPaused);
+    str(L"sidebarRecentLimit", s.sidebarRecentLimit);
+    str(L"iconPack", s.iconPack);
     flag(L"showNowPlaying", s.showNowPlaying);
     flag(L"nowPlayingShowPaused", s.nowPlayingShowPaused);
     str(L"nowPlayingMotion", s.nowPlayingMotion);
@@ -464,6 +477,7 @@ void WriteBarJson(const json::JsonObject& o, const Settings& s)
     flag(L"showDesktop", s.showDesktop);
     flag(L"autoWidth", s.autoWidth);
     flag(L"showRunning", s.showRunning);
+    flag(L"barCombine", s.barCombine);
 }
 
 void WriteExtrasJson(const json::JsonObject& o, const Settings& s)
@@ -478,7 +492,19 @@ void WriteExtrasJson(const json::JsonObject& o, const Settings& s)
     flag(L"launchpadHideLabels", s.launchpadHideLabels);
     flag(L"spotlight", s.spotlight);
     flag(L"showSpotlight", s.showSpotlight);
+    flag(L"spotlightWsl", s.spotlightWsl);
     str(L"spotlightShortcut", s.spotlightShortcut);
+    flag(L"sidebar", s.sidebar);
+    flag(L"sidebarOnLeft", s.sidebarOnLeft);
+    flag(L"sidebarClipboard", s.sidebarClipboard);
+    flag(L"sidebarRecent", s.sidebarRecent);
+    flag(L"sidebarShelf", s.sidebarShelf);
+    str(L"sidebarShortcut", s.sidebarShortcut);
+    str(L"sidebarClipboardSource", s.sidebarClipboardSource);
+    str(L"sidebarClipboardLimit", s.sidebarClipboardLimit);
+    flag(L"sidebarClipboardPaused", s.sidebarClipboardPaused);
+    str(L"sidebarRecentLimit", s.sidebarRecentLimit);
+    str(L"iconPack", s.iconPack);
     flag(L"showNowPlaying", s.showNowPlaying);
     flag(L"nowPlayingShowPaused", s.nowPlayingShowPaused);
     str(L"nowPlayingMotion", s.nowPlayingMotion);
@@ -503,7 +529,11 @@ void WriteSystemJson(const json::JsonObject& o, const Settings& s)
     str(L"barEdge", s.barEdge);
     str(L"statusStyle", s.statusStyle);
     flag(L"menuBar", s.menuBar);
+    str(L"menuBarAutoHide", s.menuBarAutoHide);
+    flag(L"menuBarDodge", s.menuBarDodge);
+    flag(L"menuBarFullscreenHide", s.menuBarFullscreenHide);
     flag(L"menuBarMonochrome", s.menuBarMonochrome);
+    flag(L"menuBarAppsRunningOnly", s.menuBarAppsRunningOnly);
     str(L"menuBarStyle", s.menuBarStyle);
     WriteStringArrayJson(o, L"menuBarItems", s.menuBarItems);
     str(L"quotaUrl", s.quotaUrl);
@@ -628,6 +658,29 @@ void NormalizeLaunchers(Settings& s)
         s.launchpadShortcut = L"alt+backquote";
     if (s.spotlightShortcut != L"ctrl+space" && s.spotlightShortcut != L"off")
         s.spotlightShortcut = L"alt+space";
+    if (s.sidebarShortcut != L"alt+v" && s.sidebarShortcut != L"off")
+        s.sidebarShortcut = L"ctrl+alt+v";
+    if (s.sidebarClipboardSource != L"atrium")
+        s.sidebarClipboardSource = L"system";
+    if (s.sidebarClipboardLimit != L"100" && s.sidebarClipboardLimit != L"500" && s.sidebarClipboardLimit != L"1000")
+        s.sidebarClipboardLimit = L"200";
+    if (s.sidebarRecentLimit != L"50" && s.sidebarRecentLimit != L"200")
+        s.sidebarRecentLimit = L"100";
+}
+
+void NormalizeIconPack(Settings& s)
+{
+    // iconPack names a folder under Icons: trimmed, and never a path of its own.
+    const size_t first = s.iconPack.find_first_not_of(L" \t\r\n\v\f");
+    if (first == std::wstring::npos) {
+        s.iconPack.clear();
+        return;
+    }
+    const size_t last = s.iconPack.find_last_not_of(L" \t\r\n\v\f");
+    s.iconPack = s.iconPack.substr(first, last - first + 1);
+    if (s.iconPack.size() > 64 || s.iconPack[0] == L'.' ||
+        std::ranges::any_of(s.iconPack, [](wchar_t ch) { return ch < 0x20 || ch == L'\\' || ch == L'/' || ch == L':'; }))
+        s.iconPack.clear();
 }
 
 void NormalizeWidgetSettings(Settings& s)
@@ -690,6 +743,8 @@ void Settings::Clamp()
         textColor = L"auto";
     if (autoHide != L"never" && autoHide != L"always")
         autoHide = L"fullscreen";
+    if (menuBarAutoHide != L"fullscreen" && menuBarAutoHide != L"always")
+        menuBarAutoHide = L"never";
     if (barEdge != L"top" && barEdge != L"left" && barEdge != L"right")
         barEdge = L"bottom";
     if (statusStyle != L"icons")
@@ -714,6 +769,7 @@ void Settings::Clamp()
     if (nowPlayingMotion != L"off" && nowPlayingMotion != L"subtle" && nowPlayingMotion != L"vivid")
         nowPlayingMotion = L"normal";
     NormalizeLaunchers(*this);
+    NormalizeIconPack(*this);
     if (nowPlayingRhythm != L"loop")
         nowPlayingRhythm = L"live";
     if (nowPlayingAppMode != L"allow" && nowPlayingAppMode != L"block")
@@ -786,7 +842,11 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
     str(L"barEdge", s.barEdge);
     str(L"statusStyle", s.statusStyle);
     flag(L"menuBar", s.menuBar);
+    str(L"menuBarAutoHide", s.menuBarAutoHide);
+    flag(L"menuBarDodge", s.menuBarDodge);
+    flag(L"menuBarFullscreenHide", s.menuBarFullscreenHide);
     flag(L"menuBarMonochrome", s.menuBarMonochrome);
+    flag(L"menuBarAppsRunningOnly", s.menuBarAppsRunningOnly);
     str(L"menuBarStyle", s.menuBarStyle);
     ReadStringArrayJson(o, L"menuBarItems", s.menuBarItems);
     str(L"quotaUrl", s.quotaUrl);

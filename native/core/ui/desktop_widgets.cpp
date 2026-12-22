@@ -195,12 +195,15 @@ void DesktopWidgets::SetLocation(const WidgetLocationConfig& location)
     }
     if (location == location_ && WeatherCacheMatches(world_.weather, ov, LanguageIsEnglish()))
         return;
+    const bool wasUsingOffset = location_.manual && location_.timezone.empty();
     location_ = location;
     if (weather_) {
         weather_->SetLocation(ov);
         world_.weather = weather_->Latest();
     }
     world_.city = ResolveWidgetCity();
+    if (enabled_ && wasUsingOffset != (location_.manual && location_.timezone.empty()))
+        UpdateSources();
     InvalidateKind(WidgetKind::Clock);
     InvalidateKind(WidgetKind::Digital);
     InvalidateKind(WidgetKind::Weather);
@@ -270,6 +273,12 @@ DesktopWidgets::~DesktopWidgets()
         OleUninitialize();
 }
 
+void DesktopWidgets::ReconnectMedia()
+{
+    if (media_)
+        media_->Reconnect();
+}
+
 void DesktopWidgets::SetEnabled(bool on)
 {
     if (on == enabled_)
@@ -305,9 +314,6 @@ void DesktopWidgets::SetEnabled(bool on)
         restackPosted_ = false;
         safetyDirty_ = false;
         restackFollowupStage_ = 0;
-        weather_->SetActive(false);
-        bluetooth_->SetActive(false);
-        network_->SetActive(false);
         EndAnyEdit();
         DestroyEditHost();
         KillTimer(host_, kCaretTimer);
@@ -538,6 +544,8 @@ void DesktopWidgets::RefitToGrid(bool glide)
             Place(w, glide && wasVisible);
         }
     }
+    // Loading, seeding another display and DPI changes also pass through here.
+    UpdateSources();
     if (visibilityChanged)
         Tick();
     if (anyRestored)
@@ -598,8 +606,10 @@ bool DesktopWidgets::Add(WidgetKind kind, WidgetSize size, const std::wstring& d
     Create(kind, size, c, r, target->id);
     if (std::ranges::find(seededDisplays_, target->id) == seededDisplays_.end())
         seededDisplays_.push_back(target->id);
-    if (enabled_)
+    if (enabled_) {
         Build();
+        UpdateSources();
+    }
     Save();
     Log(L"widgets: added %s %s at %d,%d", NameOf(kind), SizeName(size), c, r);
     return true;
@@ -621,6 +631,7 @@ void DesktopWidgets::RemoveNow(Widget& w)
     DetachDropTarget(*gone);
     if (gone->surface)
         gone->surface->Hide(false);
+    UpdateSources();
     Save();
     Log(L"widgets: removed %s", NameOf(gone->kind));
 }
@@ -788,7 +799,7 @@ void DesktopWidgets::OnDisplayChanged()
     updated.reserve(connected.size());
     for (const DisplayInfo& d : connected) {
         if (const WidgetDisplay* prev = FindDisplay(d.id))
-            updated.push_back({d.id, d.monitor, d.bounds, d.work, d.primary, prev->stageSide, prev->barEdge, 0.f});
+            updated.push_back({d.id, d.monitor, d.bounds, d.work, d.primary, prev->stageSide, prev->barEdge, 0.f, prev->menuBar});
     }
     if (!updated.empty())
         displays_ = std::move(updated);
@@ -915,6 +926,13 @@ LRESULT CALLBACK DesktopWidgets::HostProc(HWND h, UINT m, WPARAM w, LPARAM l)
     return DefWindowProcW(h, m, w, l);
 }
 
+void DesktopWidgets::SampleNetworkWith(NetworkMonitor& bar)
+{
+    bar.Sample(network_.get());
+    if (network_->Active())
+        InvalidateKind(WidgetKind::Network);
+}
+
 void DesktopWidgets::Tick()
 {
     if (addTargetWindow_ && !IsWindow(addTargetWindow_))
@@ -929,26 +947,16 @@ void DesktopWidgets::Tick()
     if (sample)
         SampleSystem();
     ULONGLONG now = GetTickCount64();
-    // The forecast is fetched while a weather widget shows (or a clock needs UTC offset for a custom city).
-    const bool needWeather = std::ranges::any_of(widgets_, [&](const auto& w) {
-        return active(w) && (w->kind == WidgetKind::Weather ||
-                             (location_.manual && location_.timezone.empty() && (w->kind == WidgetKind::Clock || w->kind == WidgetKind::Digital)));
-    });
-    weather_->SetActive(needWeather);
-    // The Bluetooth batteries are read while a Bluetooth widget is.
-    bluetooth_->SetActive(std::ranges::any_of(widgets_, [&](const auto& w) { return active(w) && w->kind == WidgetKind::Bluetooth; }));
-    // The link's rates and the minute of them behind them, once a second while a network widget is up.
-    UpdateSources();
     const bool playing = mediaSnap_.active && mediaSnap_.state == MediaPlaybackState::Playing;
-    const bool watching = std::ranges::any_of(widgets_, [&](const auto& w) { return active(w) && w->kind == WidgetKind::Network; });
-    network_->SetActive(watching);
-    if (watching)
+    // The primary menu bar drives both views while its speed entry is enabled.
+    const bool sampleNetwork = network_->Active() && !(menuSamplesNetwork && menuSamplesNetwork());
+    if (sampleNetwork)
         network_->Sample();
     for (auto& w : widgets_) {
         if (!w->surface || !active(w))
             continue;
         if (w->kind == WidgetKind::Clock || (minute && WidgetNeedsMinuteRefresh(w->kind)) || (sample && w->kind == WidgetKind::System) ||
-            (watching && w->kind == WidgetKind::Network) || (playing && w->kind == WidgetKind::Music))
+            (sampleNetwork && w->kind == WidgetKind::Network) || (playing && w->kind == WidgetKind::Music))
             w->surface->Invalidate();
         if (w->kind == WidgetKind::Photos && w->photoAt && now - w->photoAt > kPhotoMs)
             LoadPhoto(*w, true);
@@ -960,6 +968,11 @@ void DesktopWidgets::UpdateSources()
     auto shows = [&](WidgetKind kind) {
         return enabled_ && std::ranges::any_of(widgets_, [&](const auto& w) { return w->displayActive && !w->overflowHidden && w->kind == kind; });
     };
+    // A clock in a custom city can need the forecast's UTC offset even without a weather widget.
+    const bool clockOffset = location_.manual && location_.timezone.empty() && (shows(WidgetKind::Clock) || shows(WidgetKind::Digital));
+    weather_->SetActive(shows(WidgetKind::Weather) || clockOffset);
+    bluetooth_->SetActive(shows(WidgetKind::Bluetooth));
+    network_->SetActive(shows(WidgetKind::Network));
     if (shows(WidgetKind::Music) && !media_) {
         // The player's level, sampled as for the bar's entry: the bars move with it, and wake after a quiet.
         beat_ = std::make_shared<MusicFeed>();

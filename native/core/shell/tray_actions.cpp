@@ -705,22 +705,9 @@ DWORD TrayModel::LastSyntheticInput() { return g_syntheticInput; }
 
 HostSendStatus TrayModel::SendHosted(const std::wstring& key, tray::HostAction action, POINT at, RECT cell)
 {
-    const bool click = action != tray::HostAction::HoverIn && action != tray::HostAction::PopupOpen && action != tray::HostAction::PopupClose;
-    if (click && !key.empty()) {
-        DWORD pid = 0;
-        for (const TrayIcon& icon : Icons()) {
-            if (icon.hostKey == key) {
-                pid = icon.pid ? icon.pid : tray::RecordPid(icon.recordId);
-                break;
-            }
-        }
-        if (pid != 0)
-            AllowSetForegroundWindow(pid);
-    }
     DesktopAgentClient* agent = desktopAgent_.load();
     if (!agent)
         return host_ ? (host_->Hover(L"", at), host_->Send(key, action, at, cell)) : HostSendStatus::NotSent;
-    agent->Hover(L"", at);
     bool higher = false;
     const HostSendStatus status = agent->Send(key, action, at, cell, &higher);
     if (status == HostSendStatus::NotSent && higher)
@@ -728,15 +715,7 @@ HostSendStatus TrayModel::SendHosted(const std::wstring& key, tray::HostAction a
     return status;
 }
 
-void TrayModel::MiddleClick(const TrayIcon& icon, RECT cell)
-{
-    POINT at{};
-    if (!icon.hostKey.empty() && GetCursorPos(&at)) {
-        if (const DWORD pid = icon.pid ? icon.pid : tray::RecordPid(icon.recordId); pid != 0)
-            AllowSetForegroundWindow(pid);
-        SendHosted(icon.hostKey, tray::HostAction::Middle, at, cell);
-    }
-}
+void TrayModel::MiddleClick(const TrayIcon& icon, RECT cell) { ClickHosted(icon, tray::HostAction::Middle, cell); }
 
 void TrayModel::Hover(const TrayIcon* icon, RECT cell)
 {
@@ -744,16 +723,24 @@ void TrayModel::Hover(const TrayIcon* icon, RECT cell)
     if (!GetCursorPos(&at))
         return;
     const std::wstring key = icon ? icon->hostKey : L"";
-    if (DesktopAgentClient* agent = desktopAgent_.load())
-        agent->Hover(key, at, cell);
-    else if (host_)
+    if (desktopAgent_.load()) {
+        Job job;
+        job.remote = tray::HostAction::HoverIn;
+        job.icon.hostKey = key;
+        job.at = at;
+        job.cell = cell;
+        EnqueueUrgent(std::move(job));
+    } else if (host_)
         host_->Hover(key, at, cell);
 }
 
 void TrayModel::EnqueueUrgent(Job job)
 {
     std::lock_guard g(mutex_);
-    jobs_.insert(std::ranges::find_if(jobs_, [](const Job& j) { return j.refresh; }), std::move(job));
+    // Only the current hover matters. A click ends the hover at its destination.
+    if (job.remote)
+        std::erase_if(jobs_, [](const Job& j) { return j.remote == tray::HostAction::HoverIn; });
+    jobs_.insert(std::ranges::find_if(jobs_, [](const Job& j) { return j.refresh || j.resolveMeta; }), std::move(job));
     cv_.notify_all();
 }
 
@@ -765,12 +752,51 @@ bool TrayModel::ClickHosted(const TrayIcon& icon, tray::HostAction hostAction, R
         AllowSetForegroundWindow(pid);
     POINT at{};
     GetCursorPos(&at);
-    const HostSendStatus status = SendHosted(icon.hostKey, hostAction, at, cell);
+    Job job;
+    job.icon = icon;
+    job.allowProgramWake = allowProgramWake;
+    if (desktopAgent_.load()) {
+        job.remote = hostAction;
+        job.at = at;
+        job.cell = cell;
+        EnqueueUrgent(std::move(job));
+        return true;
+    }
+    if (SendHosted(icon.hostKey, hostAction, at, cell) == HostSendStatus::NotSent && hostAction != tray::HostAction::Middle) {
+        PrepareFallback(job, hostAction);
+        EnqueueUrgent(std::move(job));
+    }
+    return true;
+}
+
+// The agent can spend a full IPC timeout servicing a menu. Keep that wait off
+// the UI thread, but preserve the click position, ordering and no-replay rule.
+bool TrayModel::DispatchRemote(Job& job)
+{
+    std::lock_guard dispatch(dispatchMutex_);
+    DesktopAgentClient* agent = desktopAgent_.load();
+    if (!agent)
+        return true;
+    const auto action = *job.remote;
+    if (action == tray::HostAction::HoverIn) {
+        agent->Hover(job.icon.hostKey, job.at, job.cell);
+        return true;
+    }
+    const HostSendStatus status = SendHosted(job.icon.hostKey, action, job.at, job.cell);
     if (status != HostSendStatus::NotSent) {
         if (status == HostSendStatus::Unknown)
             Log(L"tray: hosted click outcome uncertain; skipping Explorer fallback to avoid duplicate click");
         return true;
     }
+    if (action == tray::HostAction::Middle)
+        return true;
+    PrepareFallback(job, action);
+    return false;
+}
+
+void TrayModel::PrepareFallback(Job& job, tray::HostAction hostAction)
+{
+    const TrayIcon& icon = job.icon;
     const tray::Action action = hostAction == tray::HostAction::Right              ? tray::Action::Right :
                                 hostAction == tray::HostAction::Double             ? tray::Action::Double :
                                 hostAction == tray::HostAction::DoubleContinuation ? tray::Action::DoubleContinuation :
@@ -788,8 +814,8 @@ bool TrayModel::ClickHosted(const TrayIcon& icon, tray::HostAction hostAction, R
         fallback.shell = icon.shell;
     }
     fallback.pid = icon.pid;
-    EnqueueUrgent({false, std::move(fallback), action, false, allowProgramWake});
-    return true;
+    job.icon = std::move(fallback);
+    job.action = action;
 }
 
 void TrayModel::Click(const TrayIcon& icon, bool right, RECT cell)
@@ -838,8 +864,8 @@ template<class AcquireFn, class InvokeFn, class ObserveFn>
 void TryOverflowClickRetry(IUIAutomation* uia, HANDLE stopEvent, tray::Action action, tray_detail::Found*& target, tray::ShellSession& session,
                            tray::DispatchResult& result, AcquireFn&& acquire, InvokeFn&& invoke, ObserveFn&& observe)
 {
-    if (action == tray::Action::Right || result.outcome != tray::Outcome::Unavailable || (target && (target->promoted || target->toolbar)) ||
-        session != tray_detail::ReadShellSession())
+    if (action == tray::Action::Right || result.outcome != tray::Outcome::Unavailable ||
+        (target && ((target->promoted && target->element) || target->toolbar)) || session != tray_detail::ReadShellSession())
         return;
     HWND beforeOverflow = tray_detail::OverflowWindow();
     const bool wasOverflowVisible = beforeOverflow && IsWindowVisible(beforeOverflow);

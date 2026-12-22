@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢反馈！按下面几栏填写，问题越容易复现，修得越快。中文或英文都可以。
-        Thanks for reporting! The easier the problem is to reproduce, the sooner it gets fixed. Chinese or English are both fine.
+        感谢反馈！提交前请先看一眼 [常见问题与自查清单（docs/FAQ.md）](https://github.com/wynter-yaxley/atrium-desktop/blob/main/docs/FAQ.md)（包含显示方式区分、托盘/StartAllBack 冲突、图标文字自动变色、远程看不到 Atrium / 任务栏固定渲染壁纸等高频说明）。按下面几栏填写，问题越容易复现，修得越快。中文或英文都可以。
+        Thanks for reporting! Please check the [FAQ & Self-Check Guide (docs/FAQ_EN.md)](https://github.com/wynter-yaxley/atrium-desktop/blob/main/docs/FAQ_EN.md) first. The easier the problem is to reproduce, the sooner it gets fixed. Chinese or English are both fine.
 
         **收集信息的小提示 / Quick guide**
         - **Atrium 版本 / Atrium version**：设置中心 › 关于 / Settings › 关于 (About)
@@ -16,6 +16,13 @@ body:
           - `settings.log`：设置中心崩溃或出错时才有 / only when the settings app crashed or failed
           - `crash-*.dmp`：闪退/崩溃时尽力生成的小型转储文件（极早期崩溃或被强杀时可能没有），可能含少量周边内存数据，公开上传前请确认不含敏感内容 / best-effort minidump written on crash (may be absent on early/forced termination); may include nearby memory, review before posting publicly
         - **截图和录屏 / Screenshots and videos**：直接拖进输入框即可上传；视频建议 10 MB 以内的 mp4 / drag them into a text box; keep videos under 10 MB (mp4)
+  - type: checkboxes
+    id: faq_checked
+    attributes:
+      label: 自查确认 / Self-check
+      options:
+        - label: 我已阅读 [常见问题与自查清单（docs/FAQ.md）](https://github.com/wynter-yaxley/atrium-desktop/blob/main/docs/FAQ.md)，确认不属于设置说明或已知限制 / I have checked [docs/FAQ_EN.md](https://github.com/wynter-yaxley/atrium-desktop/blob/main/docs/FAQ_EN.md) and confirmed this is not a setting behavior or known limitation.
+          required: true
   - type: textarea
     id: what
     attributes:

@@ -7,6 +7,7 @@ public enum Icon
     AccessPoint,
     AppWindow,
     ArrowLeft,
+    Ballpen,
     BellOff,
     Bell,
     Bluetooth,
@@ -20,9 +21,9 @@ public enum Icon
     ChevronLeft,
     ChevronRight,
     ChevronUp,
+    Clipboard,
     Clock,
     Cloud,
-    DeviceDesktopX,
     DeviceDesktop,
     DeviceGamepad2,
     DeviceLaptop,
@@ -40,12 +41,15 @@ public enum Icon
     Headphones,
     HeartFilled,
     Heart,
+    History,
+    Inbox,
     InfoCircle,
     Keyboard,
     LayoutBottombar,
     LayoutDashboard,
     LayoutGrid,
     LayoutNavbar,
+    LayoutSidebarRight,
     Leaf,
     ListDetails,
     Lock,
@@ -60,6 +64,7 @@ public enum Icon
     Palette,
     Pencil,
     Photo,
+    Pin,
     Plane,
     Plus,
     Power,
@@ -84,9 +89,12 @@ public enum Icon
     Volume2,
     Volume3,
     Volume,
+    Vpn,
     WindowStack,
+    WorldOff,
     World,
     X,
+    Zzz,
 }
 
 internal static class IconData
@@ -113,6 +121,15 @@ internal static class IconData
                 0, 5, 12, 1, 19, 12, 0, 5, 12, 1, 11, 18, 0, 5, 12, 1, 11, 6,
             ],
             false, [5, 6, 19, 18]),
+        (
+            [
+                0, 14, 6, 1, 21, 13, 1, 17, 17, 0, 5.828f, 18.172f, 2, 6.358f, 18.703f, 7.078f, 19.001f, 7.828f, 19.001f,
+                2, 8.578f, 19.001f, 9.298f, 18.703f, 9.828f, 18.172f, 1, 20.414f, 7.586f, 2, 20.789f, 7.211f, 21, 6.702f, 21, 6.171f,
+                2, 21, 5.641f, 20.789f, 5.132f, 20.414f, 4.757f, 1, 19.243f, 3.586f, 2, 18.868f, 3.211f, 18.359f, 3, 17.829f, 3,
+                2, 17.298f, 3, 16.789f, 3.211f, 16.414f, 3.586f, 1, 5.828f, 14.172f, 2, 5.297f, 14.702f, 4.999f, 15.422f, 4.999f, 16.172f,
+                2, 4.999f, 16.922f, 5.297f, 17.642f, 5.828f, 18.172f, 0, 4, 20, 1, 5.768f, 18.232f,
+            ],
+            false, [4, 3, 21, 20]),
         (
             [
                 0, 8.6f, 4.1f, 2, 10.43f, 2.842f, 12.805f, 2.697f, 14.774f, 3.723f, 2, 16.743f, 4.749f, 17.984f, 6.78f, 18, 9, 1, 18, 12.5f,
@@ -193,6 +210,13 @@ internal static class IconData
             false, [6, 9, 18, 15]),
         (
             [
+                0, 9, 5, 1, 7, 5, 2, 5.895f, 5, 5, 5.895f, 5, 7, 1, 5, 19, 2, 5, 20.105f, 5.895f, 21, 7, 21, 1, 17, 21,
+                2, 18.105f, 21, 19, 20.105f, 19, 19, 1, 19, 7, 2, 19, 5.895f, 18.105f, 5, 17, 5, 1, 15, 5, 0, 9, 5, 2, 9, 3.895f, 9.895f, 3, 11, 3,
+                1, 13, 3, 2, 14.105f, 3, 15, 3.895f, 15, 5, 2, 15, 6.105f, 14.105f, 7, 13, 7, 1, 11, 7, 2, 9.895f, 7, 9, 6.105f, 9, 5,
+            ],
+            false, [5, 3, 19, 21]),
+        (
+            [
                 0, 3, 12, 2, 3, 16.971f, 7.029f, 21, 12, 21, 2, 16.971f, 21, 21, 16.971f, 21, 12, 2, 21, 7.029f, 16.971f, 3, 12, 3,
                 2, 7.029f, 3, 3, 7.029f, 3, 12, 0, 12, 7, 1, 12, 12, 1, 15, 15,
             ],
@@ -205,12 +229,6 @@ internal static class IconData
                 2, 22, 16.444f, 20.449f, 18.004f, 18.535f, 18.004f, 1, 6.657f, 18.004f,
             ],
             false, [2, 5, 22, 18.004f]),
-        (
-            [
-                0, 13, 16, 1, 4, 16, 2, 3.448f, 16, 3, 15.552f, 3, 15, 1, 3, 5, 2, 3, 4.448f, 3.448f, 4, 4, 4, 1, 20, 4,
-                2, 20.552f, 4, 21, 4.448f, 21, 5, 1, 21, 12, 0, 7, 20, 1, 12, 20, 0, 9, 16, 1, 9, 20, 0, 16, 16, 1, 21, 21, 0, 21, 16, 1, 16, 21,
-            ],
-            false, [3, 4, 21, 21]),
         (
             [
                 0, 3, 5, 2, 3, 4.448f, 3.448f, 4, 4, 4, 1, 20, 4, 2, 20.552f, 4, 21, 4.448f, 21, 5, 1, 21, 15, 2, 21, 15.552f, 20.552f, 16, 20, 16,
@@ -345,6 +363,19 @@ internal static class IconData
             false, [2.987f, 3.989f, 20.996f, 20]),
         (
             [
+                0, 12, 8, 1, 12, 12, 1, 14, 14, 0, 3.05f, 11, 2, 3.514f, 6.445f, 7.323f, 2.965f, 11.901f, 2.913f,
+                2, 16.479f, 2.86f, 20.366f, 6.253f, 20.934f, 10.796f, 2, 21.502f, 15.338f, 18.569f, 19.584f, 14.119f, 20.66f,
+                2, 9.669f, 21.736f, 5.121f, 19.3f, 3.55f, 15, 0, 3.05f, 20, 1, 3.05f, 15, 1, 8.05f, 15,
+            ],
+            false, [3.05f, 2.913f, 21.003f, 20.913f]),
+        (
+            [
+                0, 4, 6, 2, 4, 4.895f, 4.895f, 4, 6, 4, 1, 18, 4, 2, 19.105f, 4, 20, 4.895f, 20, 6, 1, 20, 18, 2, 20, 19.105f, 19.105f, 20, 18, 20,
+                1, 6, 20, 2, 4.895f, 20, 4, 19.105f, 4, 18, 1, 4, 6, 0, 4, 13, 1, 7, 13, 1, 10, 16, 1, 14, 16, 1, 17, 13, 1, 20, 13,
+            ],
+            false, [4, 4, 20, 20]),
+        (
+            [
                 0, 3, 12, 2, 3, 16.971f, 7.029f, 21, 12, 21, 2, 16.971f, 21, 21, 16.971f, 21, 12, 2, 21, 7.029f, 16.971f, 3, 12, 3,
                 2, 7.029f, 3, 3, 7.029f, 3, 12, 0, 12, 9, 1, 12.01f, 9, 0, 11, 12, 1, 12, 12, 1, 12, 16, 1, 13, 16,
             ],
@@ -388,6 +419,12 @@ internal static class IconData
             [
                 0, 4, 6, 2, 4, 4.895f, 4.895f, 4, 6, 4, 1, 18, 4, 2, 19.105f, 4, 20, 4.895f, 20, 6, 1, 20, 18, 2, 20, 19.105f, 19.105f, 20, 18, 20,
                 1, 6, 20, 2, 4.895f, 20, 4, 19.105f, 4, 18, 1, 4, 6, 0, 4, 9, 1, 20, 9,
+            ],
+            false, [4, 4, 20, 20]),
+        (
+            [
+                0, 4, 6, 2, 4, 4.895f, 4.895f, 4, 6, 4, 1, 18, 4, 2, 19.105f, 4, 20, 4.895f, 20, 6, 1, 20, 18, 2, 20, 19.105f, 19.105f, 20, 18, 20,
+                1, 6, 20, 2, 4.895f, 20, 4, 19.105f, 4, 18, 1, 4, 6, 0, 15, 4, 1, 15, 20,
             ],
             false, [4, 4, 20, 20]),
         (
@@ -491,6 +528,12 @@ internal static class IconData
                 1, 21, 16,
             ],
             false, [3, 3, 21, 21]),
+        (
+            [
+                0, 15, 4.5f, 1, 11, 8.5f, 1, 7, 10, 1, 5.5f, 11.5f, 1, 12.5f, 18.5f, 1, 14, 17, 1, 15.5f, 13, 1, 19.5f, 9, 0, 9, 15, 1, 4.5f, 19.5f,
+                0, 14.5f, 4, 1, 20, 9.5f,
+            ],
+            false, [4.5f, 4, 20, 19.5f]),
         (
             [
                 0, 19.224f, 10.224f, 1, 14.543f, 10.224f, 1, 10.668f, 4.251f, 2, 10.462f, 4.066f, 10.169f, 4.013f, 9.912f, 4.116f,
@@ -677,9 +720,31 @@ internal static class IconData
             false, [3, 4.206f, 21, 19.794f]),
         (
             [
+                0, 16.555f, 3.843f, 1, 20.157f, 7.445f, 2, 20.697f, 7.985f, 21, 8.716f, 21, 9.479f,
+                2, 21, 10.243f, 20.697f, 10.974f, 20.157f, 11.514f, 1, 17.514f, 14.157f, 2, 16.974f, 14.697f, 16.243f, 15, 15.479f, 15,
+                2, 14.716f, 15, 13.985f, 14.697f, 13.445f, 14.157f, 1, 13.144f, 13.856f, 1, 6.586f, 20.414f,
+                2, 6.254f, 20.746f, 5.815f, 20.951f, 5.347f, 20.992f, 1, 5.172f, 21, 1, 4, 21, 2, 3.493f, 21, 3.066f, 20.62f, 3.007f, 20.117f,
+                1, 3, 20, 1, 3, 18.828f, 2, 3, 18.358f, 3.165f, 17.904f, 3.467f, 17.544f, 1, 3.586f, 17.414f, 1, 4, 17, 1, 6, 17, 1, 6, 15, 1, 8, 15,
+                1, 8, 13, 1, 10.144f, 10.856f, 1, 9.843f, 10.555f, 2, 9.303f, 10.015f, 9, 9.284f, 9, 8.521f,
+                2, 9, 7.757f, 9.303f, 7.026f, 9.843f, 6.486f, 1, 12.486f, 3.843f, 2, 13.026f, 3.303f, 13.757f, 3, 14.521f, 3,
+                2, 15.284f, 3, 16.015f, 3.303f, 16.555f, 3.843f, 3, 0, 15, 9, 1, 15.01f, 9,
+            ],
+            false, [3, 3, 21, 21]),
+        (
+            [
                 0, 17, 9.667f, 2, 17, 8.194f, 15.806f, 7, 14.333f, 7, 1, 5.667f, 7, 2, 4.194f, 7, 3, 8.194f, 3, 9.667f, 1, 3, 18.333f,
                 2, 3, 19.806f, 4.194f, 21, 5.667f, 21, 1, 14.333f, 21, 2, 15.806f, 21, 17, 19.806f, 17, 18.333f, 3, 0, 19.988f, 16.737f,
                 2, 20.612f, 16.381f, 20.998f, 15.719f, 21, 15, 1, 21, 5, 2, 21, 3.9f, 20.1f, 3, 19, 3, 1, 9, 3, 2, 8.25f, 3, 7.842f, 3.385f, 7.5f, 4,
+            ],
+            false, [3, 3, 21, 21]),
+        (
+            [
+                0, 5.657f, 5.615f, 2, 2.139f, 9.127f, 2.134f, 14.825f, 5.646f, 18.343f, 2, 9.158f, 21.861f, 14.856f, 21.866f, 18.374f, 18.354f,
+                0, 20.046f, 16.032f, 2, 21.781f, 12.568f, 21.105f, 8.383f, 18.368f, 5.641f, 2, 15.631f, 2.9f, 11.446f, 2.218f, 7.98f, 3.948f,
+                0, 3.6f, 9, 1, 9, 9, 0, 13, 9, 1, 20.4f, 9, 0, 3.6f, 15, 1, 15, 15, 0, 19, 15, 1, 20.4f, 15, 0, 11.5f, 3,
+                2, 10.903f, 3.955f, 10.403f, 4.968f, 10.007f, 6.022f, 0, 9.16f, 9.167f, 2, 8.48f, 13.194f, 9.26f, 17.411f, 11.5f, 21, 0, 12.5f, 3,
+                2, 14.007f, 5.413f, 14.883f, 8.165f, 15.049f, 11.005f, 0, 14.842f, 14.823f, 2, 14.473f, 17.015f, 13.678f, 19.114f, 12.5f, 21, 0, 3, 3,
+                1, 21, 21,
             ],
             false, [3, 3, 21, 21]),
         (
@@ -694,5 +759,124 @@ internal static class IconData
                 0, 18, 6, 1, 6, 18, 0, 6, 6, 1, 18, 18,
             ],
             false, [6, 6, 18, 18]),
+        (
+            [
+                0, 4, 12, 1, 10, 12, 1, 4, 20, 1, 10, 20, 0, 14, 4, 1, 20, 4, 1, 14, 12, 1, 20, 12,
+            ],
+            false, [4, 4, 20, 20]),
+    ];
+
+    // The icon library's tables of meanings (docs/ICONS.md and ICONS_EN.md), in its groups: English, then Chinese.
+    internal static readonly (string Group, string GroupZh, (Icon Icon, string Meaning, string MeaningZh)[] Icons)[] Meanings =
+    [
+        ("Actions", "操作",
+        [
+            (Icon.X, "Close, clear, remove", "关闭、清除、移除"),
+            (Icon.Check, "Confirm, selected", "确认、已选中"),
+            (Icon.Plus, "Add", "添加"),
+            (Icon.Minus, "Minimize (Stage Manager illustrations)", "最小化（台前调度的示意）"),
+            (Icon.Square, "Maximize (Stage Manager illustrations)", "最大化（台前调度的示意）"),
+            (Icon.Pencil, "Edit, rename", "编辑、重命名"),
+            (Icon.Trash, "Delete", "删除"),
+            (Icon.Pin, "Pin", "固定"),
+            (Icon.Search, "Search", "搜索"),
+            (Icon.Refresh, "Sync, read again, rescan", "同步、重新读取、重新扫描"),
+            (Icon.RotateClockwise, "Restart", "重新启动"),
+            (Icon.Zzz, "Sleep", "睡眠"),
+            (Icon.Power, "Power", "电源"),
+            (Icon.Lock, "Lock, needs a credential (a secured Wi‑Fi network)", "锁定、需要凭据（加密的 Wi‑Fi）"),
+            (Icon.Eye, "Show / hide content (passwords, desktop icons)", "显示 / 隐藏内容（密码、桌面图标）"),
+            (Icon.EyeOff, "Show / hide content (passwords, desktop icons)", "显示 / 隐藏内容（密码、桌面图标）"),
+            (Icon.Settings, "Settings", "设置"),
+            (Icon.Dots, "More", "更多"),
+            (Icon.GripVertical, "Drag handle for reordering", "拖动排序的握把"),
+            (Icon.Scissors, "Screenshot", "截图"),
+            (Icon.Record, "Screen recording", "屏幕录制"),
+            (Icon.Sparkles, "Enhancement that has to be turned on, e.g. enhanced search", "增强（需要开启的增强能力，例如增强搜索）"),
+            (Icon.InfoCircle, "Explanation, hint", "说明、提示"),
+        ]),
+        ("Direction", "方向",
+        [
+            (Icon.ArrowLeft, "Back up a level", "返回上一层"),
+            (Icon.ChevronLeft, "Previous / next page, into a subpage", "上一页 / 下一页，进入子页"),
+            (Icon.ChevronRight, "Previous / next page, into a subpage", "上一页 / 下一页，进入子页"),
+            (Icon.ChevronDown, "Expand, drop down, move down", "展开、下拉、下移"),
+            (Icon.ChevronUp, "Collapse, move up, the tray's hidden icons", "收起、上移、托盘中隐藏的图标"),
+        ]),
+        ("Content", "内容",
+        [
+            (Icon.File, "File, document", "文件、文稿"),
+            (Icon.Folder, "Folder, the Files scope", "文件夹、文件范围"),
+            (Icon.FolderOpen, "Reveal", "在文件夹中显示"),
+            (Icon.Photo, "Image", "图片"),
+            (Icon.Note, "Text, note", "文字、便笺"),
+            (Icon.Music, "Music, Now Playing", "音乐、正在播放"),
+            (Icon.Video, "Video", "视频"),
+            (Icon.Clipboard, "Clipboard", "剪贴板"),
+            (Icon.History, "Recent files", "最近打开"),
+            (Icon.Inbox, "Shelf", "中转站"),
+            (Icon.Calendar, "Calendar, date", "日历、日期"),
+            (Icon.Clock, "Time", "时间"),
+            (Icon.Calculator, "Calculator, a calculated answer", "计算器、计算结果"),
+            (Icon.Message, "Message, notification source", "消息、通知来源"),
+            (Icon.Mail, "Mail", "邮件"),
+            (Icon.ListDetails, "All apps", "全部应用"),
+            (Icon.Heart, "Favourite / favourited", "收藏 / 已收藏"),
+            (Icon.HeartFilled, "Favourite / favourited", "收藏 / 已收藏"),
+        ]),
+        ("Devices and connections", "设备与连接",
+        [
+            (Icon.DeviceDesktop, "Display, computer", "显示器、电脑"),
+            (Icon.DeviceLaptop, "Laptop", "笔记本"),
+            (Icon.DeviceMobile, "Phone", "手机"),
+            (Icon.DeviceSpeaker, "Speaker", "音箱"),
+            (Icon.DeviceGamepad2, "Gamepad", "手柄"),
+            (Icon.Headphones, "Headphones", "耳机"),
+            (Icon.Keyboard, "Keyboard, input method", "键盘、输入法"),
+            (Icon.Mouse, "Mouse", "鼠标"),
+            (Icon.Ballpen, "Pen", "触控笔"),
+            (Icon.Usb, "USB drive, removable device", "U 盘、可移动设备"),
+            (Icon.Bluetooth, "Bluetooth", "蓝牙"),
+            (Icon.Ethernet, "Wired network", "有线网络"),
+            (Icon.AccessPoint, "Mobile hotspot", "移动热点"),
+            (Icon.World, "Network, internet, a browser (sample app)", "网络、互联网、浏览器（示例应用）"),
+            (Icon.WorldOff, "No network", "没有网络"),
+            (Icon.Vpn, "VPN, virtual private network (remote access)", "VPN、虚拟专用网络（远程接入）"),
+            (Icon.Plane, "Airplane mode", "飞行模式"),
+            (Icon.Bolt, "Charging", "充电"),
+            (Icon.Volume, "Volume high / medium / low / muted", "音量高 / 中 / 低 / 静音"),
+            (Icon.Volume2, "Volume high / medium / low / muted", "音量高 / 中 / 低 / 静音"),
+            (Icon.Volume1, "Volume high / medium / low / muted", "音量高 / 中 / 低 / 静音"),
+            (Icon.Volume3, "Volume high / medium / low / muted", "音量高 / 中 / 低 / 静音"),
+            (Icon.Sun, "Brightness", "亮度"),
+        ]),
+        ("System and modules", "系统与模块",
+        [
+            (Icon.Bell, "Notifications / Do Not Disturb", "通知 / 勿扰"),
+            (Icon.BellOff, "Notifications / Do Not Disturb", "通知 / 勿扰"),
+            (Icon.Moon, "Dark mode", "深色模式"),
+            (Icon.Leaf, "Energy saver", "节能"),
+            (Icon.Gauge, "Status bar (system usage)", "状态栏（系统占用）"),
+            (Icon.Cloud, "Cloud, a sync source", "云、同步来源"),
+            (Icon.Shield, "Security, permissions", "安全、权限"),
+            (Icon.LayoutBottombar, "Taskbar", "任务栏"),
+            (Icon.LayoutNavbar, "Menu bar", "菜单栏"),
+            (Icon.LayoutSidebarRight, "Sidebar", "侧边栏"),
+            (Icon.LayoutDashboard, "Widgets", "小组件"),
+            (Icon.LayoutGrid, "Launchpad, Start menu, the Apps scope", "启动台、开始菜单、应用范围"),
+            (Icon.WindowStack, "Stage Manager", "台前调度"),
+            (Icon.AppWindow, "Window, app", "窗口、应用"),
+            (Icon.Palette, "Material", "材质"),
+            (Icon.BorderRadius, "Shape", "形状"),
+            (Icon.Typography, "Design language", "设计语言"),
+            (Icon.User, "Account", "账户"),
+        ]),
+        ("Illustrations", "示意",
+        [
+            (Icon.Camera, "Camera", "相机"),
+            (Icon.MapPin, "Maps", "地图"),
+            (Icon.ShoppingBag, "Store", "商店"),
+            (Icon.Terminal2, "Terminal", "终端"),
+        ]),
     ];
 }

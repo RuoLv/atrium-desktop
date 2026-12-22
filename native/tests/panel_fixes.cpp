@@ -1,7 +1,9 @@
 #include "render/panel_glass_host.h"
 #include "shell/task_rules.h"
 #include "ui/calendar_panel.h"
+#include "ui/control_center.h"
 #include "ui/genie_minimize.h"
+#include "ui/kit.h"
 #include "ui/surface.h"
 #include "ui/tray_panel.h"
 #include "ui/window_peek.h"
@@ -288,6 +290,47 @@ TEST(PanelFixesTest, ClickThroughAndPeek)
     EXPECT_TRUE(keyIt != order.end() && paintIt != order.end() && keyIt < paintIt)
         << "WM_SURFACE_FRAME yields to queued user input before running deferred WM_PAINT";
     yielding.Hide(false);
+}
+
+TEST(PanelFixesTest, StatesToggleStartsSettledAndAnimatesChanges)
+{
+    Surface s(GetModuleHandleW(nullptr), L"Atrium Toggle State Test", false, 0);
+    Canvas c(s, nullptr, 1.f);
+    c.now = 1000.0;
+    kit::States states;
+
+    EXPECT_FLOAT_EQ(states.Toggle(c, L"wifi#on", true), 1.f) << "already-on toggle starts settled at 1 without flashing off";
+    EXPECT_FLOAT_EQ(states.Toggle(c, L"bt#on", false), 0.f) << "already-off toggle starts settled at 0";
+
+    c.now = 1016.0;
+    const float turningOff = states.Toggle(c, L"wifi#on", false);
+    EXPECT_GT(turningOff, 0.f) << "flipping toggle off animates smoothly rather than snapping";
+    EXPECT_LT(turningOff, 1.f) << "flipping toggle off moves toward 0";
+
+    states.Clear();
+    c.now = 2000.0;
+    EXPECT_FLOAT_EQ(states.Toggle(c, L"wifi#on", true), 1.f) << "after Clear (re-opening popup), on toggle starts settled at 1";
+}
+
+TEST(PanelFixesTest, BluetoothOpSettlement)
+{
+    BluetoothDevice connected;
+    connected.name = L"Headset";
+    connected.connected = true;
+    BluetoothDevice disconnected = connected;
+    disconnected.connected = false;
+
+    EXPECT_FALSE(BluetoothOpSettled(BluetoothOp::Connect, nullptr));
+    EXPECT_FALSE(BluetoothOpSettled(BluetoothOp::Connect, &disconnected));
+    EXPECT_TRUE(BluetoothOpSettled(BluetoothOp::Connect, &connected));
+
+    EXPECT_FALSE(BluetoothOpSettled(BluetoothOp::Disconnect, &connected));
+    EXPECT_TRUE(BluetoothOpSettled(BluetoothOp::Disconnect, &disconnected));
+    EXPECT_TRUE(BluetoothOpSettled(BluetoothOp::Disconnect, nullptr));
+
+    EXPECT_FALSE(BluetoothOpSettled(BluetoothOp::Forget, &connected));
+    EXPECT_FALSE(BluetoothOpSettled(BluetoothOp::Forget, &disconnected));
+    EXPECT_TRUE(BluetoothOpSettled(BluetoothOp::Forget, nullptr));
 }
 
 } // namespace

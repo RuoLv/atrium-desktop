@@ -2,7 +2,7 @@
 
 Version 1.1 · December 2026 · [简体中文](CONTROLS.md)
 
-Every control in Atrium has one definition. This document specifies their structure, dimensions and states; the native shell and Settings each have an implementation, and both follow this document. Values come from the [Design Guidelines](DESIGN_EN.md) (grid, type scale, ink, shape, icons, states).
+Every control in Atrium has one definition. This document specifies their structure, dimensions and states; the native shell and Settings each have an implementation, and both follow this document. Values come from the [Design Guidelines](DESIGN_EN.md) (grid, type scale, ink, shape, icons, states); icons come from the [Icon Library](ICONS_EN.md).
 
 Surfaces only compose controls and never draw controls themselves; when a needed control is not here, add it to the control library first.
 
@@ -76,6 +76,7 @@ Circle with a centred icon. Close, clear, page navigation, expand and media cont
 | Tinted | Card plate | Buttons that must remain visible (notification card close) |
 | Raised | White disc (97%) with a soft shadow shifted 1 down, dark icon | Over images or window previews (Stage Manager close); hover 93%, press 84% |
 | OnAccent | White 18%, hover 32%, white icon | Placed over an accent fill (buttons inside a selected row) |
+| Destructive | Red fill, 8% lighter on hover, white text | The irreversible action of an in-place confirmation ("Confirm clear", see DESIGN §9) |
 
 Close buttons never use red.
 
@@ -308,6 +309,14 @@ Asks the user to confirm or choose before continuing. Used in Settings; native o
 - Enter triggers the primary action; Esc closes the dialog.
 - Entrance and exit match popups: Pop spring scaling from 0.92 with fade in; close scales to 0.95 and fades out.
 
+### Splitter
+
+A draggable section divider: 1-wide Divider with a 4 hit margin above and below; hovering or dragging reveals a centred 32 × 4 capsule grip (Track, Subtext while dragging) with a vertical resize cursor; used in Sidebar.
+
+### Shelf tile
+
+An 82 × 96 tile with a 64 icon or thumbnail (radius 8) above and a single-line centred Footnote label below; uses a state plate on hover and can be dragged out; empty containers use the add tile's dashed frame.
+
 ---
 
 ## Implementation
@@ -342,7 +351,9 @@ Asks the user to confirm or choose before continuing. Used in Settings; native o
 | Empty state | `EmptyState` | `EmptyTitleStyle`, `EmptyNoteStyle` |
 | Banner | — (native uses inline notices) | `BannerBar` |
 | Dialog | — | `AtriumDialogStyle`, `G3ContentDialogTemplate` |
+| Splitter | Pending | Pending |
+| Shelf tile | Pending | Pending |
 
-Previews in Settings that mirror native surfaces (Start menu, Launchpad, Spotlight, control centre, Now Playing, calendar, Stage Manager) use `SceneKit` (`settings/Atrium.Settings/SceneKit.cs`), which maps one-to-one with `kit::` and draws colours from the same ink table (`PanelInk`).
+Previews in Settings that mirror native surfaces (Start menu, Launchpad, Spotlight, Sidebar, control centre, Now Playing, calendar, Stage Manager) use `SceneKit` (`settings/Atrium.Settings/SceneKit.cs`), which maps one-to-one with `kit::` and draws colours from the same ink table (`PanelInk`).
 
 Values on both sides come from the design tokens (`control` in `design-tokens.json`); no control sizes, corner radii or opacities appear in surface code.

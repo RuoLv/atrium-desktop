@@ -47,7 +47,7 @@ public:
     void Open(RECT anchor, RECT bar, HWND previous);
     HWND Previous() const { return previous_; }
     void Close();
-    void YieldTopmostForPointerFallback();
+    void YieldTopmostForMenu();
     bool Visible() const { return surface_.Visible(); }
     bool MenuSessionActive() const { return sessionMode_ != SessionMode::None; }
     ULONGLONG LastClosed() const { return lastClosed_; }
@@ -65,8 +65,14 @@ public:
     }
 
     std::function<void()> onSystemTray; // the fallback button
+    // Drag start and every pointer move, in screen coordinates; cancellation clears the ghost and all insertion previews.
+    std::function<void(const TrayIcon& icon, POINT screen)> onMenuBarDrag;
+    std::function<void()> onMenuBarDragCancel;
+    // A live icon dragged out of the grid, with the release point on screen; true when a menu bar accepts it.
+    std::function<bool(const TrayIcon& icon, POINT screen)> onMenuBarDrop;
 
 private:
+    friend struct TrayPanelTestAccess;
     enum class SessionMode { None, Menu, Hover };
     static constexpr UINT_PTR kSettleTimer = 0x5A13, kMenuTimer = 0x5A19;
     static constexpr UINT kSettleMs = 150, kMenuPollMs = 120, kOutsideClickMsg = WM_APP + 0x5A;
@@ -83,8 +89,12 @@ private:
     void PaintFooter(Canvas& c, float w, float footTop, float divider);
     bool Message(UINT m, WPARAM w, LPARAM l, LRESULT& result);
     bool OnTimerMessage(WPARAM w);
+    void OnActivateMessage(WPARAM w, LPARAM l);
+    void OnMouseMoveMessage(WPARAM w, POINT pt);
     void OnMouseDownMessage(POINT pt);
     void OnMouseUpMessage(UINT m, POINT pt);
+    void CancelDrag();
+    bool PressedIconLive();
     void OnOutsideMouseDown(LPARAM l);
     void HandleDeactivate(HWND activating);
     void HandleSettleTimer();
@@ -127,6 +137,8 @@ private:
     RECT tipCell_{};
     std::optional<TrayIcon> lastClick_;
     std::optional<TrayIcon> pressedIcon_;
+    POINT dragStart_{};
+    bool dragArmed_ = false, dragging_ = false;
     POINT lastAt_{};
     ULONGLONG lastWhen_ = 0;
     bool tracking_ = false;

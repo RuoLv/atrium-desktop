@@ -67,14 +67,7 @@ void GlassPresented(HWND hwnd, unsigned gen);              // render thread
 void ForgetGlass(HWND hwnd);                              // render thread; layer removed
 bool IsGlassPresented(HWND hwnd, unsigned gen);            // UI thread; never waits for a frame
 
-class GlassHost {
-public:
-    GlassHost() = default;
-    GlassHost(const GlassHost&) = delete;
-    GlassHost& operator=(const GlassHost&) = delete;
-    virtual ~GlassHost() = default;
-    virtual void SetPanel(const GlassPanel& panel) = 0; // UI thread
-};
+using GlassHost = void(const GlassPanel& panel); // UI thread
 
 // Posted to the popup window once its glass has been presented.
 constexpr UINT WM_GLASS_READY = WM_APP + 0x40;

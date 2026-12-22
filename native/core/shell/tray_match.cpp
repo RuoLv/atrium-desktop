@@ -558,6 +558,9 @@ bool HostedSuppressesDuplicateExe(const std::vector<HostedEntry>& hosted, const 
     return std::ranges::any_of(hosted, [&](const HostedEntry& h) { return !h.exe.empty() && h.exe == exp.exe && h.pid == expPid; });
 }
 } // namespace
+
+bool ParseExplorerRecordId(std::wstring_view recordId, uint32_t& pid, uint64_t& hwnd, uint64_t& uid) { return ParseExplorerUidKey(recordId, pid, hwnd, uid); }
+
 std::wstring RepairMojibakeTip(const std::wstring& tip)
 {
     if (tip.empty() || std::ranges::all_of(tip, [](wchar_t ch) { return ch < 0x80; }))

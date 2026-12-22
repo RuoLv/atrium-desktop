@@ -8,15 +8,22 @@
 // search to apps, files or settings, as macOS's do. The arrows pick a row, Enter opens it, Ctrl+Enter
 // shows a file in its folder, Esc clears the field and then closes; a click opens a row, a press outside
 // closes.
+// What was found, its rows and the picked one are spotlight::Results (ui/spotlight_results.h), measured by
+// ui/spotlight_layout.h; this class keeps the window, the field, the file searches' requests, scrolling
+// and the pointer, and calls ResultsChanged after every change of the rows.
 #pragma once
 
+#include "design_tokens.h"
 #include "icon_image.h"
+#include <array>
 #include "motion.h"
 #include "shell/app_catalog.h"
 #include "shell/file_search.h"
-#include "shell/quick_answer.h"
 #include "ui/kit.h"
+#include "ui/spotlight_layout.h"
+#include "ui/spotlight_results.h"
 #include "ui/surface.h"
+#include "ui/text_field.h"
 
 #include <windows.h>
 
@@ -48,27 +55,31 @@ public:
     bool Visible() const { return surface_.Visible(); }
     ULONGLONG LastClosed() const { return lastClosed_; }
     void SetRadius(float dip) { radius_ = dip; }
+    void SetIncludeWsl(bool on);
     void Refresh(); // the catalog changed: the apps, an icon
-    std::function<void()> onEnhance; // the hint under the files: the settings' Spotlight page
+    std::function<void()> onEnhance; // a hint under the files (enhanced search, WSL): the settings' Spotlight page
 
-    enum class Kind { App, Setting, Folder, File, ShowAll, Enhance, Answer };
-    enum class Scope { All, Apps, Files, Settings }; // what the field searches (the buttons at its end)
-    struct Result {
-        Kind kind = Kind::App;
-        std::wstring title, detail; // detail: a file's folder
-        CatalogApp app;             // App, Setting
-        std::wstring path;          // Folder, File
-    };
-    struct Row {
-        bool header = false;
-        std::wstring text;
-        std::wstring actionText; // right-aligned expand/collapse label on a header
-        int result = -1;         // into results_
-        uint8_t section = 0;     // non-zero when header toggles section expansion
-        D2D1_RECT_F actionRect{};
-    };
+    using Kind = spotlight::Kind;
+    using Scope = spotlight::Scope;
+    using Source = spotlight::Source;
+    using Result = spotlight::Result;
+    using Row = spotlight::Row;
 
 private:
+// Paint and input constants (DIP); panel/list geometry lives in ui/spotlight_layout.h.
+    static constexpr float kIcon = design::kIconLgBox;
+    static constexpr float kFromTop = 0.14f; // of the work area, where the field sits
+    static constexpr UINT kQueryDelayMs = 40; // the files are asked once the typing pauses this long
+    static constexpr size_t kFilesMax = 200;
+    static constexpr float kScopeR = design::kControlChipHeight / 2, kScopeStep = design::kControlChipHeight + design::kSpaceXs,
+                           kAnswerText = design::kTypeTitle;
+    static constexpr float kScrollHitW = design::kControlScrollbarHit;
+    static constexpr float kScrollWheelRows = 2.5f;
+// The buttons at the field's end, after macOS's: apps, files, settings.
+    static constexpr std::array<Icon, 3> kScopeIcons{Icon::LayoutGrid, Icon::Folder, Icon::Settings};
+    static constexpr std::array<const wchar_t*, 3> kScopeHints{L"Search Apps", L"Search Files", L"Search Settings"};
+    static constexpr size_t kMaxQuery = 200;
+
     static constexpr UINT_PTR kCaretTimer = 0x5350, kQueryTimer = 0x5351, kCloseTimer = 0x5352, kScrollFadeTimer = 0x5353;
     static constexpr UINT kOutsideClickMsg = WM_APP + 0x53; // a button pressed anywhere (KeyboardHook's mouse watcher)
     static constexpr UINT kIconMsg = WM_APP + 0x54;         // wake when iconResults_ is non-empty
@@ -90,45 +101,39 @@ private:
 
     void Paint(Canvas& c);
     void PaintField(Canvas& c, const Theme& t);
-    void PaintRows(Canvas& c, const Theme& t);
-    void PaintHeaderRow(Canvas& c, const Theme& t, size_t index, Row& row, float y, float plateR);
-    void PaintResultRow(Canvas& c, const Theme& t, size_t index, const Row& row, float y, float plateR);
+    void PaintRows(Canvas& c, const Theme& t, const spotlight::FrameLayout& frame);
+    void PaintHeaderRow(Canvas& c, const Theme& t, size_t index, const Row& row, float y, float plateR);
+    void PaintResultRow(Canvas& c, const Theme& t, size_t index, float y, float plateR);
     void PaintScrollbar(Canvas& c, const Theme& t);
-    void PaintFooter(Canvas& c, const Theme& t);
+    void PaintFooter(Canvas& c, const Theme& t, const spotlight::FrameLayout& frame);
     void PaintIcon(Canvas& c, const Theme& t, const Result& r, D2D1_RECT_F at);
     void PaintRowBody(Canvas& c, const Theme& t, const Result& r, D2D1_RECT_F at, D2D1_COLOR_F ink, D2D1_COLOR_F sub, bool picked);
     bool Message(UINT m, WPARAM w, LPARAM l, LRESULT& result);
+    bool MouseMessage(UINT m, WPARAM w, LPARAM l, POINT pt, LRESULT& result);
     bool OnTimer(WPARAM id);
     void OnMouseMove(POINT pt);
     void OnMouseDown(POINT pt);
-    bool ImeMessage(UINT m, WPARAM w, LPARAM l, LRESULT& result);
     bool Key(WPARAM key);
-    void Type(wchar_t ch);
-    void SetQuery(std::wstring query);
-    void Search();          // the catalog's matches now, the files' after a pause in the typing
+    void QueryChanged();
+    void QueryChanged(Scope scope, Source source);
+    spotlight::Context SearchContext(std::wstring_view query, Scope scope, Source source) const;
+    void ResultsChanged(bool noteScroll = false);
     void AskFiles();
-    void SetScope(Scope scope); // that one, or all again when it already is
+    bool FilterShown() const;
+    void SetScope(Scope scope);   // that one, or all again when it already is
+    void SetSource(Source source);
     D2D1_RECT_F ScopeButton(int i) const; // i: Apps, Files, Settings less one
     int ScopeAt(POINT pt) const;
-    bool OnClear(POINT pt) const;
+    int SourceAt(POINT pt) const;
     void PaintScopes(Canvas& c, const Theme& t);
-    void CopyAnswer(const std::wstring& value);
+    void PaintSources(Canvas& c, const Theme& t);
     void OnFiles(uint32_t id);
-    void BuildRows();
-    void SelectFirst(const std::wstring& wasKey);
-    void AddAnswers();
-    const Result* TopHit(const std::vector<const Result*>& apps, const std::vector<const Result*>& settings) const;
-    void AddSection(const wchar_t* title, uint8_t section, const std::vector<const Result*>& list, size_t max, const Result* top, bool moreBeyondLoaded);
     void ToggleSection(uint8_t section);
     int HeaderActionAt(POINT pt) const;
-    std::wstring RowKey(int row) const; // what a row opens (an app's id, a path), empty for a header
-    void Select(int row);   // a result's row (headers skipped), kept in view
+    void Select(int row); // a result's row (headers skipped), kept in view
     void Move(int delta);
     void OpenRow(int row, bool reveal);
     int RowAt(POINT pt) const;
-    float ContentHeight() const;
-    float ViewHeight() const;
-    float MaxScroll() const;
     bool ScrollbarThumbRect(float& trackTop, float& trackBottom, float& thumbTop, float& thumbH) const;
     bool OnScrollbar(POINT pt) const;
     void NoteScrollActivity(double durationMs = 950.0);
@@ -136,45 +141,35 @@ private:
     // Where a result is on disk (a file, a folder, an app's program or shortcut); empty when nowhere (a
     // packaged app, a setting). Such a row has a button at its end that shows it in File Explorer.
     static std::wstring LocationOf(const Result& r);
-    D2D1_RECT_F RevealButton(float rowTop) const;
+    static D2D1_RECT_F RevealButton(float rowTop, float plateRight);
     bool OnReveal(POINT pt, int row) const;
     void OutsideMouseDown(POINT screen);
     void Finish();
-    void PlaceIme();
-    float TargetHeight() const;
-    float ListTop() const;
-    float ListBottom() const;
-    float FooterHeight() const;
-    float PlateRight() const;
     void Publish(); // the glass's shape and the window's region, at the height shown
-    void IconWorker();
+    void IconWorker(HWND ui);
     void WantIcon(const std::wstring& path);
     void OnIconsReady();
     void QueueReveal(std::wstring path);
+    void QueueRecentAdd(std::wstring path);
 
     Surface surface_;
     AppCatalog& catalog_;
+    kit::TextField field_;
     HWND previous_ = nullptr;
     float radius_ = 24, w_ = 0, maxH_ = 0, maxListH_ = 600;
     float shownH_ = 0;      // the glass's height, following TargetHeight
     double lastPaint_ = 0;
     std::unique_ptr<filesearch::FileSearch> fileSearch_; // started at the first opening
     uint32_t fileQuery_ = 0;                             // the search whose answer is wanted
-    bool closing_ = false, opened_ = false;
+    bool includeWsl_ = true, wslInstalled_ = false;
+    bool closing_ = false;
     ULONGLONG lastClosed_ = 0;
-    std::wstring query_, composition_;
-    float caretX_ = 0;
-    std::optional<D2D1_RECT_F> clearRect_;
-    bool clearHover_ = false;
-    std::vector<Result> results_;
-    std::vector<Result> apps_, files_; // the catalog's matches, the files' (for query_)
-    uint64_t fileTotalMatches_ = 0;    // total hits reported by indexer for query_
-    uint8_t expandedSections_ = 0;     // bitmask of sections expanded inline in All scope
-    std::vector<quick::Answer> answers_; // the sum or the conversions query_ asks for
-    Scope scope_ = Scope::All;
-    int scopeHover_ = -1;
-    std::vector<Row> rows_;
-    int sel_ = -1, hover_ = -1, headerActionHover_ = -1;
+    spotlight::Results results_;
+    spotlight::ContentLayout content_;
+    std::vector<D2D1_RECT_F> headerActionRects_;
+    std::array<D2D1_RECT_F, 3> sourceRects_{};
+    int scopeHover_ = -1, sourceHover_ = -1;
+    int hover_ = -1, headerActionHover_ = -1;
     bool revealHover_ = false; // the pointer is on hover_'s reveal button
     float scroll_ = 0, scrollTarget_ = 0;
     double scrollActiveUntil_ = 0;
@@ -186,6 +181,7 @@ private:
     int iconPx_ = 0;
     std::vector<std::pair<std::wstring, int>> visibleIcons_;
     kit::States states_;
+    uint64_t iconGeneration_ = 0; // the pack generation the drawn app icons belong to
     // File icons and Explorer reveals, run off the UI thread.
     std::map<std::wstring, CachedFileIcon> fileIcons_;
     std::mutex iconMu_;
@@ -193,6 +189,7 @@ private:
     std::deque<IconJob> iconJobs_;
     std::deque<IconRead> iconResults_;
     std::deque<std::wstring> revealJobs_;
+    std::deque<std::wstring> recentAddJobs_;
     bool iconStop_ = false;
     std::thread iconThread_;
 };

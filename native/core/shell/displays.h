@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -24,6 +25,8 @@ struct DisplayInfo {
 };
 
 std::vector<DisplayInfo> ConnectedDisplays();
+// Also works for disconnected monitor interfaces still registered with Windows.
+std::vector<BYTE> MonitorIdentity(const std::wstring& interfacePath);
 // Empty or disconnected ID temporarily uses the primary display; the saved ID is retained.
 HMONITOR ResolveDisplay(const std::vector<DisplayInfo>& displays, const std::wstring& id);
 // No decision for other screens or empty frames; the first app on this screen decides.
@@ -33,6 +36,38 @@ std::optional<bool> WindowCoverOnMonitor(HMONITOR windowMonitor, const RECT& fra
 // when no point is left uncovered, seams of up to `slack` pixels allowed.
 bool IsTile(const RECT& frame, const RECT& work, int slack);
 bool TilesFill(const std::vector<RECT>& tiles, const RECT& work, int slack);
+// Shared cover scans for the bars' auto-hide (Bar and MenuBar): invisible, own-process, cloaked
+// and shell desktop/taskbar windows never count as cover.
+bool ShouldSkipCoverWindow(HWND window, DWORD selfPid);
+// A window on `monitor` that fills it (maximized or whole frame) or, with `tiles`, snaps side by
+// side to fill the work area together — the "a maximized, full-screen or tiled window is in front" test.
+bool WindowCoversMonitorTileOrFrame(HWND window, HMONITOR monitor, const RECT& boundsMonitor, const RECT& workRect, std::vector<RECT>& tiles);
+// The DWM extended frame, falling back to the plain window rect.
+bool TryGetWindowExtendedOrRect(HWND window, RECT& out);
+// Trims a maximized window's invisible resize-border overhang back to its monitor's work area
+// (or monitor rect for full-monitor maximized popups) so custom-frame apps whose
+// DWMWA_EXTENDED_FRAME_BOUNDS retains the border do not falsely trigger bar dodge (#499).
+inline RECT ClampZoomedDodgeBounds(const RECT& bounds, const RECT& workRect, const RECT& monitorRect, bool zoomed, LONG padX, LONG padY)
+{
+    if (!zoomed || bounds.right <= bounds.left || bounds.bottom <= bounds.top || padX < 0 || padY < 0)
+        return bounds;
+    auto within = [&](const RECT& target) {
+        return target.right > target.left && target.bottom > target.top && int64_t(bounds.left) >= int64_t(target.left) - padX &&
+               int64_t(bounds.top) >= int64_t(target.top) - padY && int64_t(bounds.right) <= int64_t(target.right) + padX &&
+               int64_t(bounds.bottom) <= int64_t(target.bottom) + padY;
+    };
+    auto clampTo = [&](const RECT& target) {
+        const RECT c{std::max(bounds.left, target.left), std::max(bounds.top, target.top), std::min(bounds.right, target.right),
+                     std::min(bounds.bottom, target.bottom)};
+        return (c.right > c.left && c.bottom > c.top) ? c : RECT{};
+    };
+    if (within(workRect))
+        return clampTo(workRect);
+    if (within(monitorRect))
+        return clampTo(monitorRect);
+    return bounds;
+}
+RECT EffectiveDodgeBounds(HWND window, const RECT& bounds);
 bool AtDisplayEdge(BarEdge edge, POINT pointer, const RECT& bounds); // 2 px strip on `edge`, strictly inside this display
 bool AtDisplayEdge(BarEdge edge, POINT pointer, const RECT& bounds, LONG margin);
 inline LONG FollowEdgeMargin(bool armed, bool remote = false, float scale = 1.f)
@@ -65,6 +100,9 @@ inline bool IsFullscreenWindowBounds(const RECT& windowRect, const RECT& extende
 // screen's edges brings nothing up over it (a full-screen game losing the top drops to the desktop).
 bool IsShellChromeWindow(HWND w);
 bool FullScreenInFront(HMONITOR monitor);
+// A game or an exclusive full-screen app holds the screen: unlike a full-screen video or F11
+// window, the bars always step aside for these (menuBarFullscreenHide, barFullscreenHide off).
+bool GameOrExclusiveInFront(HMONITOR monitor);
 // True when an auto-hidden bar or menu bar must stay hidden at the monitor's edge (an exclusive
 // or fullscreen game, or a topmost capture/screenshot overlay covering the monitor).
 bool BlocksEdgeReveal(HMONITOR monitor);

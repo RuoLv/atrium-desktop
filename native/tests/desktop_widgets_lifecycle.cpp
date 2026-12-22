@@ -16,6 +16,8 @@ struct DesktopWidgetsTestAccess {
     static size_t WidgetCount(const DesktopWidgets& dw) { return dw.widgets_.size(); }
     static bool HasMediaWatcher(const DesktopWidgets& dw) { return dw.media_ != nullptr; }
     static bool HasShelf(const DesktopWidgets& dw) { return dw.shelf_ != nullptr; }
+    static bool SamplesNetwork(const DesktopWidgets& dw) { return dw.network_->Active(); }
+    static void RemoveLast(DesktopWidgets& dw) { dw.RemoveNow(*dw.widgets_.back()); }
     static bool HasHooks(const DesktopWidgets& dw) { return dw.hook_ || dw.minHook_ || dw.showHook_ || dw.uncloakHook_; }
     static HWND Host(const DesktopWidgets& dw) { return dw.host_; }
 };
@@ -56,6 +58,9 @@ TEST(DesktopWidgetsLifecycleTest, SetEnabledFalseStopsSourcesAndDestroysCleanly)
     DesktopWidgets widgets(GetModuleHandleW(nullptr));
     ASSERT_NE(DesktopWidgetsTestAccess::Host(widgets), nullptr);
 
+    const RECT work{0, 0, 1920, 1080};
+    const std::vector<WidgetDisplay> screens{{L"main", nullptr, work, work, true}, {L"other", nullptr, work, work, false}};
+    widgets.SetDisplays(screens, L"main", false);
     widgets.SetEnabled(true);
     PumpBriefStaMessages(120);
     EXPECT_TRUE(DesktopWidgetsTestAccess::Enabled(widgets));
@@ -63,6 +68,18 @@ TEST(DesktopWidgetsLifecycleTest, SetEnabledFalseStopsSourcesAndDestroysCleanly)
     EXPECT_TRUE(DesktopWidgetsTestAccess::HasMediaWatcher(widgets));
     EXPECT_TRUE(DesktopWidgetsTestAccess::HasShelf(widgets));
     EXPECT_TRUE(DesktopWidgetsTestAccess::HasHooks(widgets));
+
+    // No timer messages between these changes. Sources should follow the visible widgets immediately.
+    ASSERT_TRUE(widgets.Add(WidgetKind::Network, WidgetSize::Medium));
+    EXPECT_TRUE(DesktopWidgetsTestAccess::SamplesNetwork(widgets));
+    widgets.SetDisplays(screens, L"other", false);
+    EXPECT_FALSE(DesktopWidgetsTestAccess::SamplesNetwork(widgets));
+    EXPECT_FALSE(DesktopWidgetsTestAccess::HasMediaWatcher(widgets));
+    widgets.SetDisplays(screens, L"main", false);
+    EXPECT_TRUE(DesktopWidgetsTestAccess::SamplesNetwork(widgets));
+    EXPECT_TRUE(DesktopWidgetsTestAccess::HasMediaWatcher(widgets));
+    DesktopWidgetsTestAccess::RemoveLast(widgets);
+    EXPECT_FALSE(DesktopWidgetsTestAccess::SamplesNetwork(widgets));
 
     widgets.SetEnabled(false);
     EXPECT_FALSE(DesktopWidgetsTestAccess::Enabled(widgets));

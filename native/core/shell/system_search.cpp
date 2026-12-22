@@ -192,7 +192,7 @@ void MergeSystemSearchApps(std::vector<CatalogApp>& apps, const std::vector<Cata
 LaunchRequest CatalogLaunchRequest(const CatalogApp& app)
 {
     LaunchRequest req;
-    if (app.searchOnly && app.id.starts_with(L"shell:")) { // a Windows place (ReadPlaces)
+    if (app.searchOnly && StartsWithCaseInsensitive(app.id, L"shell:")) { // a Windows place (ReadPlaces)
         req.target = app.id;
         req.kind = LaunchTargetKind::Uri;
     } else if (app.searchOnly && !app.aumid.empty()) {

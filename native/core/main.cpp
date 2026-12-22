@@ -22,6 +22,7 @@
 
 #include <windows.h>
 #include <dbt.h>
+#include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wtsapi32.h>
@@ -36,6 +37,18 @@
 using namespace atrium;
 
 namespace {
+
+struct OleScope {
+    bool ready = false;
+    OleScope() : ready(SUCCEEDED(OleInitialize(nullptr))) {}
+    ~OleScope()
+    {
+        if (ready)
+            OleUninitialize();
+    }
+    OleScope(const OleScope&) = delete;
+    OleScope& operator=(const OleScope&) = delete;
+};
 
 LRESULT CALLBACK HostProc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
@@ -95,6 +108,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         return instanceExit;
 
     winrt::init_apartment(winrt::apartment_type::single_threaded);
+    const OleScope oleScope;
     SetCurrentProcessExplicitAppUserModelID(kAppId);
     g_app.instance = instance;
     Log(L"core: starting");

@@ -265,3 +265,18 @@ TEST(WeatherTest, ManualLocationCoordsGeocodingAndTimezone)
 }
 
 } // namespace
+
+TEST(WeatherTest, ReuseOnlyNearbyAutomaticCity)
+{
+    atrium::Weather w;
+    w.placed = true;
+    w.lat = 28.23;
+    w.lon = 112.93;
+    w.city = L"长沙";
+    w.cacheLang = L"zh";
+    EXPECT_EQ(atrium::CachedWeatherCity(w, 28.24, 112.94, false), w.city);
+    EXPECT_TRUE(atrium::CachedWeatherCity(w, 39.9, 116.4, false).empty());
+    EXPECT_TRUE(atrium::CachedWeatherCity(w, 28.24, 112.94, true).empty());
+    w.cacheManual = true;
+    EXPECT_TRUE(atrium::CachedWeatherCity(w, 28.24, 112.94, false).empty());
+}

@@ -237,6 +237,13 @@ std::wstring FormatWeatherCoords(double lat, double lon)
 
 } // namespace
 
+std::wstring CachedWeatherCity(const Weather& w, double lat, double lon, bool english)
+{
+    if (!w.placed || w.cacheManual || w.cacheLang != (english ? L"en" : L"zh"))
+        return {};
+    return std::fabs(lat - w.lat) < 0.03 && std::fabs(lon - w.lon) < 0.03 ? w.city : std::wstring{};
+}
+
 bool WeatherCacheMatches(const Weather& w, const WeatherLocationOverride& loc, bool english)
 {
     if (!w.ok)
@@ -333,7 +340,7 @@ struct WeatherSource::State : std::enable_shared_from_this<WeatherSource::State>
     std::wstring PlaceName(double lat, double lon, bool english);
     bool GeocodeManual(const WeatherLocationOverride& loc, double& lat, double& lon, std::wstring& city, bool english);
     bool Locate(double& lat, double& lon, std::wstring& city, bool english);
-    bool LocateByIp(double& lat, double& lon, std::wstring& city, bool english, bool located);
+    bool LocateByIp(double& lat, double& lon, std::wstring& city, bool english);
     bool Fetch(bool english);
     void Run();
 
@@ -480,7 +487,7 @@ std::wstring WeatherSource::State::PlaceName(double lat, double lon, bool englis
 }
 
 // Where the computer is: Windows' location service (when it lets desktop apps use it), else the
-// network's place. The network's city also names a Windows position that has no name.
+// network's place. Never mix IP city names with Windows coordinates (#487).
 bool WeatherSource::State::Locate(double& lat, double& lon, std::wstring& city, bool english)
 {
     namespace geo = winrt::Windows::Devices::Geolocation;
@@ -499,7 +506,7 @@ bool WeatherSource::State::Locate(double& lat, double& lon, std::wstring& city, 
             auto at = position.GetResults().Coordinate().Point().Position();
             lat = at.Latitude;
             lon = at.Longitude;
-            located = true;
+            located = IsValidWeatherCoords(lat, lon);
         } else if (!quit_.load()) {
             Log(L"weather: Windows' location is off for desktop apps; using the network's place");
         }
@@ -513,11 +520,14 @@ bool WeatherSource::State::Locate(double& lat, double& lon, std::wstring& city, 
         city = PlaceName(lat, lon, english);
         if (quit_.load())
             return false;
+        if (city.empty()) {
+            std::lock_guard g(lock_);
+            city = CachedWeatherCity(latest_, lat, lon, english);
+        }
         Log(L"weather: located by Windows (%s)", city.c_str());
-    }
-    if (located && !city.empty())
         return true;
-    return LocateByIp(lat, lon, city, english, located);
+    }
+    return LocateByIp(lat, lon, city, english);
 }
 
 bool ParseWeatherLocationJson(const std::string& body, int serviceIndex, double& lat, double& lon, std::wstring& city)
@@ -562,7 +572,7 @@ bool ParseWeatherLocationJson(const std::string& body, int serviceIndex, double&
     return IsValidWeatherCoords(pLat, pLon) ? (city = JsonString(o, f[2]), lat = pLat, lon = pLon, true) : false;
 }
 
-bool WeatherSource::State::LocateByIp(double& lat, double& lon, std::wstring& city, bool english, bool located)
+bool WeatherSource::State::LocateByIp(double& lat, double& lon, std::wstring& city, bool english)
 {
     // The network's place: prefer HTTPS geolocation services first, each directly (the system's proxy
     // would give the proxy's place), then through the proxy (a network that only reaches out through it),
@@ -587,15 +597,14 @@ bool WeatherSource::State::LocateByIp(double& lat, double& lon, std::wstring& ci
             double pLat = 0, pLon = 0;
             if (!ParseWeatherLocationJson(body, s.parserIndex, pLat, pLon, city))
                 continue;
-            if (!located)
-                lat = pLat, lon = pLon;
+            lat = pLat, lon = pLon;
             if (quit_.load())
                 return false;
             if (s.url != services[0].url || !direct)
                 Log(L"weather: placed by %s%s", s.url, direct ? L"" : L" (through the proxy)");
             return true;
         }
-    return located;
+    return false;
 }
 
 namespace {
@@ -739,7 +748,7 @@ bool WeatherFromJsonString(const std::wstring& text, Weather& out)
 std::wstring WeatherCondition(int code)
 {
     switch (code) {
-    case 0: return Tr(L"Clear");
+    case 0: return Tr(L"Clear", L"weather");
     case 1: return Tr(L"Mostly clear");
     case 2: return Tr(L"Partly cloudy");
     case 3: return Tr(L"Overcast");

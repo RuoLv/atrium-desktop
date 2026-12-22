@@ -115,6 +115,7 @@ public sealed partial class MainWindow
         UpdateHero();
         UpdateCustomSwatch();
         if (_page == 3) ShowNotifyPreview(false);
+        if (fromLoad && _page == IconPackPage) RefreshIconPacks(); // the settings arrived after the page was built
         if (fromLoad && _page == 4) { ShowWidgetMap(); RefreshGallery(); }
         if (_page == MaterialPage && _materialSurface == MaterialSurface.Widgets) ShowWidgetMap(); // its glass follows the material
         if (MaterialScenePage >= 0) ShowModulePreview(MaterialScenePage);
@@ -148,6 +149,7 @@ public sealed partial class MainWindow
         if (_mains[index] == MainStage) ShowStagePreview(true);
         if (_mains[index] == MainDisplays) RefreshDisplays();
         if (_mains[index] == MainSystem) EnsureAdminCard();
+        if (index == IconPackPage) RefreshIconPacks();
         if (_mains[index] == MainMenuBar) RefreshMenuBarPreview();
         if (index >= 10) EnterModulePage(index);
         else LeaveModulePages();
@@ -265,10 +267,11 @@ public sealed partial class MainWindow
 
     // Window.Close does not raise AppWindow.Closing. Both the title-bar close
     // and update button explicitly use the same save/exit path before calling it.
-    private async Task CloseRequestedAsync()
+    private async Task CloseRequestedAsync(bool quitCore = false)
     {
         if (_closePending) return;
         if (_coreChanging) { _closeAfterCore = true; return; }
+        if (quitCore && (_session.HasUnsavedChanges || _dialog != null)) Activate();
         if (_dialog != null) // a close while a dialog is up dismisses the dialog
         {
             _dialog.Hide();
@@ -304,6 +307,7 @@ public sealed partial class MainWindow
                     return;
                 }
             }
+            if (quitCore) await _client.QuitCoreAsync();
             _client.Dispose(); // the core reverts any unsaved preview on disconnect
             Close();
         }

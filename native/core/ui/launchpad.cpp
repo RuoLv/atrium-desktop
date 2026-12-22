@@ -35,7 +35,11 @@ using kit::Alpha;
 
 } // namespace
 
-Launchpad::Launchpad(HINSTANCE instance, AppCatalog& catalog) : surface_(instance, L"Atrium Launchpad", true, 0), catalog_(catalog)
+Launchpad::Launchpad(HINSTANCE instance, AppCatalog& catalog)
+    : surface_(instance, L"Atrium Launchpad", true, 0),
+      catalog_(catalog),
+      searchField_(surface_, kCaretTimer, {{}, Icon::Search, true, false, false, 64}),
+      editField_(surface_, kEditCaretTimer, {{}, std::nullopt, false, true, false, 40})
 {
     surface_.SetMaterial(MaterialSurface::Launchpad);
     surface_.paint = [this](Canvas& c) { Paint(c); };
@@ -44,6 +48,7 @@ Launchpad::Launchpad(HINSTANCE instance, AppCatalog& catalog) : surface_(instanc
         if (!DialogOpen())
             Close(false);
     };
+    searchField_.onChanged = [this] { Filter(); };
 }
 
 Launchpad::~Launchpad()
@@ -83,16 +88,16 @@ void Launchpad::Open(RECT work, HWND previous)
     stale_ = false;
     inlineEdit_ = InlineEdit::None;
     editCatId_.clear();
-    nameDraft_.clear();
     tilePos_.clear();
     BuildStartFolderMap();
     apps_ = LaunchableApps();
     Split();
     openFolder_.clear();
-    query_.clear();
-    composition_.clear();
-    searchFocused_ = false;
-    caretX_ = 0;
+    searchField_.SetPlaceholder(Tr(L"Search"), false);
+    searchField_.Reset();
+    searchField_.SetFocused(false);
+    editField_.Reset();
+    editField_.SetFocused(false);
     shown_.clear();
     Size(work);
     iconPx_ = IconPx(work);
@@ -121,9 +126,6 @@ void Launchpad::Open(RECT work, HWND previous)
         mouseWatcherToken_ = KeyboardHook::Instance().AddMouseDownWatcher(surface_.Hwnd(), kOutsideClickMsg);
     UpdatePageTargets(false);
     PublishGlass(openedMs_);
-    if (const UINT blink = GetCaretBlinkTime(); blink != INFINITE)
-        SetTimer(surface_.Hwnd(), kCaretTimer, std::max(1u, blink), nullptr);
-    PlaceIme();
     catalog_.Refresh();
 }
 
@@ -165,7 +167,7 @@ std::vector<CatalogApp> Launchpad::LaunchableApps() const
     std::erase_if(apps, [](const CatalogApp& a) { return !AppCatalog::IsLaunchable(a); });
     // Windows' own places among them, named and drawn by Windows (ReadPlaces): This PC, the Recycle Bin, the
     // network and Control Panel; the user's folders stay in File Explorer.
-    for (const CatalogApp& app : catalog_.StartApps())
+    for (const auto index = catalog_.StartIndex(); const CatalogApp& app : *index)
         for (const wchar_t* place : {L"shell:MyComputerFolder", L"shell:RecycleBinFolder", L"shell:NetworkPlacesFolder", L"shell:ControlPanelFolder"})
             if (app.searchOnly && app.id == place)
                 apps.push_back(app);
@@ -245,7 +247,6 @@ void Launchpad::Close(bool launched)
     launched_ = launched;
     if (mouseWatcherToken_ > 0)
         KeyboardHook::Instance().RemoveMouseDownWatcher(std::exchange(mouseWatcherToken_, 0));
-    KillTimer(surface_.Hwnd(), kCaretTimer);
     down_ = dragging_ = false;
     pressed_ = -1;
     CancelDrag();
@@ -253,8 +254,8 @@ void Launchpad::Close(bool launched)
         ReleaseCapture();
     closedMs_ = ClockMs();
     lastClosed_ = GetTickCount64();
-    composition_.clear();
-    searchFocused_ = false;
+    searchField_.SetFocused(false);
+    editField_.SetFocused(false);
     inlineEdit_ = InlineEdit::None;
     editCatId_.clear();
     SetTimer(surface_.Hwnd(), kCloseTimer, UINT(kCloseMs) + 20, nullptr);
@@ -283,6 +284,11 @@ void Launchpad::Finish()
 
 void Launchpad::Refresh(bool listChanged)
 {
+    if (const uint64_t generation = catalog_.IconGeneration(); generation != iconGeneration_) {
+        iconGeneration_ = generation;
+        surface_.ForgetImages(); // the pack changed: the bitmaps drawn before are stale
+        askedIcons_.clear();     // the catalog dropped the visible set: register it again on the next paint
+    }
     if (!surface_.Visible() || closing_)
         return;
     if (listChanged) {
@@ -303,7 +309,7 @@ void Launchpad::Refresh(bool listChanged)
                 if (!folder || folder->empty())
                     openFolder_.clear();
             }
-            if (!query_.empty())
+            if (!Query().empty())
                 Filter();
             page_ = std::min(page_, Pages() - 1);
             UpdatePageTargets(true);
@@ -315,13 +321,14 @@ void Launchpad::Refresh(bool listChanged)
 void Launchpad::Filter()
 {
     shown_.clear();
-    const AppCatalog::PreparedQuery q = AppCatalog::PrepareQuery(query_);
+    const std::wstring& query = Query();
+    const AppCatalog::PreparedQuery q = AppCatalog::PrepareQuery(query);
     for (const auto& app : apps_)
         if (!Hidden(app.id) && AppCatalog::MatchesPrepared(app, q))
             shown_.push_back(app);
     page_ = 0;
     pageShown_ = pageSpeed_ = 0;
-    sel_ = query_.empty() || shown_.empty() ? -1 : 0; // Enter opens the best match
+    sel_ = query.empty() || shown_.empty() ? -1 : 0; // Enter opens the best match
     hover_ = -1;
     hoverHit_ = kGlass;
     tipText_.clear();
@@ -561,18 +568,18 @@ void Launchpad::PaintRevealedSheet(Canvas& c, const Theme& t)
     c.BeginGroup(r, 1 + 0.08f * (1 - r), w_ / 2, h_ / 2);
     if (Picking())
         PaintPickHeader(c, t);
-    if (!openFolder_.empty() && query_.empty())
+    if (!openFolder_.empty() && Query().empty())
         PaintFolderHeader(c, t, r);
-    else if (query_.empty() && openFolder_.empty() && !Picking())
+    else if (Query().empty() && openFolder_.empty() && !Picking())
         PaintCategoryBar(c, t, r);
     const float e = closing_ || gridRevealMs_ <= 0 ? 1.f : motion::EaseOut(float((c.now - gridRevealMs_) / kCatRevealMs));
     if (e < 1)
         c.Continue();
     c.BeginGroup(e, 1 + 0.04f * (1 - e), w_ / 2, (grid_.gridTop + h_ - kDotsFromBottom) * 0.5f);
     const D2D1_RECT_F gridArea = D2D1::RectF(0, grid_.gridTop, w_, h_ - kDotsFromBottom);
-    if (Shown().empty() && !query_.empty())
+    if (Shown().empty() && !Query().empty())
         kit::EmptyState(c, t, gridArea, {std::nullopt, Tr(L"No matching apps")});
-    else if (query_.empty() && openFolder_.empty() && Shown().empty() && activeCategory_ != kAllCategoryId && !ShowsAddTile())
+    else if (Query().empty() && openFolder_.empty() && Shown().empty() && activeCategory_ != kAllCategoryId && !ShowsAddTile())
         kit::EmptyState(c, t, gridArea, {std::nullopt, Tr(L"No apps in this category")});
     const int first = int(std::floor(pageShown_));
     for (int page = first; page <= first + 1; ++page)
@@ -592,15 +599,7 @@ void Launchpad::PaintRevealedSheet(Canvas& c, const Theme& t)
 void Launchpad::PaintSearch(Canvas& c, const Theme& t, float shown)
 {
     const D2D1_RECT_F r = SearchRect();
-    const UINT blink = GetCaretBlinkTime();
-    const bool focused = searchFocused_ && inlineEdit_ == InlineEdit::None;
-    const bool caretOn = shown >= 1 && focused && (blink == INFINITE || (ULONGLONG(c.now) / std::max(1u, blink)) % 2 == 0);
-    const kit::State s = states_.Of(c, std::to_wstring(kSearch), hoverHit_ == kSearch && lifted_ < 0, pressed_ == kSearch);
-    const kit::State clear = states_.Of(c, std::to_wstring(kSearchClear), hoverHit_ == kSearchClear && lifted_ < 0, pressed_ == kSearchClear);
-    const kit::FieldParts parts = kit::Field(c, t, r, {query_, composition_, Tr(L"Search"), focused, caretOn}, false, s, clear);
-    caretX_ = parts.caretX;
-    if (parts.clear)
-        hits_.push_back({*parts.clear, kSearchClear});
+    searchField_.Paint(c, t, r, shown >= 1.f);
     hits_.push_back({r, kSearch});
 }
 
@@ -609,9 +608,8 @@ void Launchpad::PaintFolderHeader(Canvas& c, const Theme& t, float shown)
     const float top = kSearchTop + kSearchH + 6, midY = (top + grid_.gridTop) * 0.5f;
     const std::wstring title = FolderTitle(openFolder_);
     const bool editing = inlineEdit_ == InlineEdit::Folder;
-    const float boxW =
-        std::clamp(std::max(180.f, c.TextWidth(editing ? nameDraft_ + composition_ : title, design::kTypeHeadline, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 32.f), 180.f,
-                   w_ * 0.5f);
+    const float boxW = std::clamp(
+        std::max(180.f, c.TextWidth(editing ? editField_.DisplayText() : title, design::kTypeHeadline, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 32.f), 180.f, w_ * 0.5f);
     folderTitleRect_ = D2D1::RectF((w_ - boxW) * 0.5f, midY - 15, (w_ + boxW) * 0.5f, midY + 15);
     if (IsCustomFolder(openFolder_))
         hits_.push_back({folderTitleRect_, kFolderTitle});
@@ -619,10 +617,8 @@ void Launchpad::PaintFolderHeader(Canvas& c, const Theme& t, float shown)
         c.Text(title, D2D1::RectF(0, top, w_, grid_.gridTop), design::kTypeHeadline, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
         return;
     }
-    const UINT blink = GetCaretBlinkTime();
-    const bool caretOn = shown >= 1.f && (blink == INFINITE || (ULONGLONG(c.now) / std::max(1u, blink)) % 2 == 0);
-    const kit::FieldParts parts = kit::Field(c, t, folderTitleRect_, {nameDraft_, composition_, Tr(L"New folder"), true, caretOn, false, true}, false, {});
-    caretX_ = parts.caretX;
+    editField_.SetPlaceholder(Tr(L"New folder"), false);
+    editField_.Paint(c, t, folderTitleRect_, shown >= 1.f);
 }
 
 void Launchpad::PaintPage(Canvas& c, const Theme& t, int page, float dx)

@@ -136,7 +136,8 @@ bool StartAllBackDisabled()
            disabled != 0;
 }
 
-void UpdateRecordIconFields(HostIcon& icon, const NotifyIconData32& nid, std::shared_ptr<const IconImage> image, uint64_t& nextImage, uint64_t imageBase)
+void UpdateRecordIconFields(HostIcon& icon, DWORD message, const NotifyIconData32& nid, bool hasVersion, std::shared_ptr<const IconImage> image,
+                            uint64_t& nextImage, uint64_t imageBase)
 {
     icon.uid = nid.uID;
     if (nid.uFlags & NIF_MESSAGE)
@@ -152,6 +153,7 @@ void UpdateRecordIconFields(HostIcon& icon, const NotifyIconData32& nid, std::sh
             icon.tip = std::move(tip);
     }
     icon.showTip = (nid.uFlags & NIF_SHOWTIP) != 0 || icon.showTip;
+    tray::UpdateHostIconVersion(icon.version, icon.versionExplicit, message, nid.uFlags, hasVersion, nid.uVersion);
     if ((nid.uFlags & NIF_STATE) && (nid.dwStateMask & NIS_HIDDEN))
         icon.hidden = (nid.dwState & NIS_HIDDEN) != 0;
 }
@@ -266,7 +268,7 @@ void TrayHost::Run()
             break;
     }
     if (IsWindow(w))
-        RemovePropW(w, kTaskband), DestroyWindow(w);
+        RemovePropW(w, kTaskband), tray::RemoveTaskbarDpiProps(w), DestroyWindow(w);
     if (shown)
         UnhookWinEvent(shown);
     if (foreground)
@@ -290,8 +292,10 @@ void TrayHost::ArmKeepTimer(HWND w, bool arm)
 // The apps already running add their icons again, now through the host.
 void TrayHost::Broadcast()
 {
+    HWND w = window_.load();
+    tray::MirrorTaskbarDpiProps(w, ShellTaskbar());
     broadcastAt_ = GetTickCount64();
-    ArmKeepTimer(window_.load(), true);
+    ArmKeepTimer(w, true);
     SendNotifyMessageW(HWND_BROADCAST, taskbarCreated_, 0, 0);
     Log(L"tray host: on, apps asked to add their icons again");
 }
@@ -377,6 +381,11 @@ LRESULT TrayHost::Message(HWND h, UINT m, WPARAM w, LPARAM l)
         return Forward(m, w, l); // app bars (0) and the rest: Explorer's
     }
     case WM_TIMER: OnTimer(h, w); return 0;
+    case WM_DISPLAYCHANGE:
+    case WM_DPICHANGED:
+        KeepFirst();
+        ArmKeepTimer(h, true);
+        return 0;
     case WM_WINDOWPOSCHANGING: reinterpret_cast<WINDOWPOS*>(l)->flags &= ~SWP_SHOWWINDOW; return 0;
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_DESTROY:
@@ -386,7 +395,7 @@ LRESULT TrayHost::Message(HWND h, UINT m, WPARAM w, LPARAM l)
     default: break;
     }
     if (m == quit_ && InSendMessageEx(nullptr) == ISMEX_NOSEND) // posted by ~TrayHost
-        return RemovePropW(h, kTaskband), DestroyWindow(h), 0;
+        return RemovePropW(h, kTaskband), tray::RemoveTaskbarDpiProps(h), DestroyWindow(h), 0;
     if (m == checkRestore_) {
         SetTimer(h, kRestoreTimer, 50, nullptr);
         return 0;
@@ -489,6 +498,11 @@ LRESULT TrayHost::OnNotifyIcon(WPARAM w, const COPYDATASTRUCT* cds)
             result ? 1 : 0);
     }
     Record(data->message, cds->cbData, &nid, hwnd, hasGuid, key, std::move(image), result);
+    // Reclaim front before returning from NIM_ADD/NIM_MODIFY so an immediate NIM_SETVERSION
+    // (or NIM_ADD after NIM_MODIFY) does not go past the host to Explorer.
+    if ((data->message == NIM_ADD || data->message == NIM_MODIFY) && result && !yielded_ && !stopping_ && g_hostAside.load(std::memory_order_acquire) == 0 &&
+        FindWindowW(L"Shell_TrayWnd", nullptr) != window_.load())
+        KeepFirst();
     return result;
 }
 
@@ -525,7 +539,8 @@ void TrayHost::Record(DWORD message, DWORD cbData, const void* nidPtr, HWND hwnd
         }
         if (message == NIM_SETVERSION) {
             if (it != icons_.end() && hasVersion) {
-                it->second.version = nid.uVersion, dirty_ = true;
+                tray::UpdateHostIconVersion(it->second.version, it->second.versionExplicit, message, nid.uFlags, hasVersion, nid.uVersion);
+                dirty_ = true;
                 ArmKeepTimer(window_.load(), true);
             }
             return;
@@ -545,7 +560,7 @@ void TrayHost::Record(DWORD message, DWORD cbData, const void* nidPtr, HWND hwnd
         }
         HostIcon& icon = it->second;
         tray::ApplyHostOwnerAndResetStaleArtwork(icon, hwnd, livePid, didQuery, queriedPid, std::move(queriedExe), std::move(queriedFamily));
-        UpdateRecordIconFields(icon, nid, std::move(image), nextImage_, kImageBase);
+        UpdateRecordIconFields(icon, message, nid, hasVersion, std::move(image), nextImage_, kImageBase);
         pendingArt = tray::ApplyFallbackCacheOrEnqueue(icon, fallbackCache_, fallbackInFlight_, kMaxArtworkQueue, nextImage_, kImageBase);
         if (message == NIM_ADD)
             Log(L"tray host: add '%s' (%s) -> %ld", icon.tip.substr(0, icon.tip.find(L'\n')).c_str(),
@@ -640,6 +655,7 @@ void TrayHost::KeepFirst()
     // E_NOTIMPL: apps that show progress on their button would not start (TeraCopy #90, NanaZip #86).
     if (HANDLE band = shell ? GetPropW(shell, kTaskband) : nullptr; band != GetPropW(w, kTaskband))
         SetPropW(w, kTaskband, band);
+    tray::MirrorTaskbarDpiProps(w, shell);
     const DWORD shellPid = ShellPid();
     const bool wasYieldedBefore = yielded_.load();
     if (shellPid != yieldPolicy_.shellPid) {

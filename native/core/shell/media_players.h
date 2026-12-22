@@ -1,8 +1,8 @@
 // The players the now-playing card knows beyond what Windows tells of them: NetEase Cloud Music, QQ
 // Music, Spotify and Apple Music, by their media session's app (an exe, or a packaged app's AUMID).
 // NetEase likes a track through its own global shortcut (its default: Ctrl+Alt+L), its heart read from its
-// own records; QQ Music keeps its likes where nothing can read them, so the card offers none for it. Both show
-// their desktop lyrics by their shortcuts (Ctrl+Alt+D, Ctrl+Alt+W); QQ Music's newer versions
+// own records; QQ Music keeps its likes where nothing can read them, so the card offers none for it.
+// NetEase uses Ctrl+Alt+D for lyrics, QQ Music has a dedicated lyrics window. QQ Music's newer versions
 // accept a position only on their own command line (/seekto); Apple Music writes the album into the
 // artist ("Artist — Album"). Spotify tells Windows all there is.
 #pragma once
@@ -52,7 +52,7 @@ inline void SplitAppleArtist(std::wstring& artist, std::wstring& album)
 
 // The player's shortcut: like (or unlike) the track playing.
 bool LikeTrack(MediaPlayer p);
-// The player's shortcut: its desktop lyrics on or off.
+// Show or hide the player's desktop lyrics.
 bool ToggleLyrics(MediaPlayer p);
 // QQ Music's own command (QQMusic.exe /seekto <s>), passed to the running player; false if none runs.
 bool QqMusicSeek(int64_t positionUs);

@@ -83,11 +83,18 @@ D2D1_SIZE_F CalendarPanel::Size() const { return D2D1::SizeF(kW, kMonthH + kWeek
 
 void CalendarPanel::Place()
 {
-    RECT r = PopupRect(bar_, Size(), PopupAlign::Right);
+    RECT r = PopupRect(bar_, Size(), PopupAlign::Right, anchor_);
     if (surface_.Visible())
         surface_.Move(r); // pops out of its entry on the bar
     else
         surface_.Show(r, true, PopupOrigin(bar_, r, anchor_));
+}
+
+void CalendarPanel::ScheduleTickTimer()
+{
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    SetTimer(surface_.Hwnd(), kTickTimer, NextSecondDelayMs(now.wMilliseconds), nullptr);
 }
 
 void CalendarPanel::Open(RECT anchor, RECT bar)
@@ -100,7 +107,7 @@ void CalendarPanel::Open(RECT anchor, RECT bar)
     GetLocalTime(&selected_);
     ShowMonth(selected_.wYear, selected_.wMonth, 0);
     Place();
-    SetTimer(surface_.Hwnd(), kTickTimer, 1000, nullptr);
+    ScheduleTickTimer();
     Log(L"calendar: opened");
 }
 
@@ -241,8 +248,7 @@ void CalendarPanel::PaintCapsule(Canvas& c, const Theme& t, D2D1_RECT_F cap)
     SYSTEMTIME now;
     GetLocalTime(&now);
     const float h = cap.bottom - cap.top, edge = std::max(16.f, h / 2 - 4);
-    wchar_t time[16];
-    swprintf_s(time, L"%02d:%02d:%02d", now.wHour, now.wMinute, now.wSecond);
+    const std::wstring time = FormatClockTime(now, true);
     float tw = c.TextWidth(time, design::kTypeTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     c.Text(time, D2D1::RectF(cap.left + edge, cap.top, cap.left + edge + tw + 4, cap.bottom), design::kTypeTitle, t.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     // The selected day (today unless another was picked).
@@ -306,9 +312,17 @@ bool CalendarPanel::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
             Close();
         return false;
     case WM_TIMER:
-        if (w == kTickTimer)
+        if (w == kTickTimer) {
             surface_.Invalidate(); // the seconds
+            ScheduleTickTimer();
+        }
         return w == kTickTimer;
+    case WM_TIMECHANGE:
+        if (surface_.Visible()) {
+            surface_.Invalidate();
+            ScheduleTickTimer();
+        }
+        return false;
     case WM_MOUSEMOVE: {
         if (!tracking_) {
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, surface_.Hwnd(), 0};

@@ -1,5 +1,7 @@
 // Verifies IconImage shared pixel buffers, AppIconCache FIFO priority & budget eviction, and Launchpad #system expansion.
 #include "icon_image.h"
+#include "bar.h"
+#include "shell/app_catalog.h"
 #include "shell/app_icon_cache.h"
 #include "shell/shell_icon.h"
 #include "shell/task_model.h"
@@ -189,6 +191,36 @@ TEST(IconCacheTest, LaunchpadSystemExpansion)
     EXPECT_EQ(pageIds[1], L"sys0") << "ExpandLaunchpadPageIds expands #system into its first 9 apps";
     EXPECT_EQ(pageIds[9], L"sys8") << "ExpandLaunchpadPageIds expands #system into its first 9 apps";
     EXPECT_EQ(pageIds[10], L"b") << "ExpandLaunchpadPageIds expands #system into its first 9 apps";
+}
+
+TEST(IconCacheTest, ClearDropsEverythingForANewIconPack)
+{
+    const size_t startOwner = size_t(VisibleIconsOwner::Start), launchpadOwner = size_t(VisibleIconsOwner::Launchpad),
+                 spotlightOwner = size_t(VisibleIconsOwner::Spotlight);
+    AppIconCache cleared;
+    cleared.prefetchPx = 48;
+    cleared.InsertIcon({L"a", 48}, MakeSolidImage(8));
+    cleared.QueueIcon({L"b", 48}, IconJobTier::Visible, 0);
+    cleared.SetVisible(startOwner, {{L"a", 48}});
+    cleared.SetVisible(launchpadOwner, {{L"b", 48}});
+    cleared.SetVisible(spotlightOwner, {{L"c", 48}});
+    cleared.failed[{L"c", 48}] = {1, 0};
+    cleared.Clear();
+    EXPECT_TRUE(cleared.icons.empty() && cleared.failed.empty() && !cleared.HasWork()) << "Clear drops every icon, failure and queued job";
+    EXPECT_TRUE(!cleared.activeJob && cleared.cacheBytes == 0 && cleared.prefetchPx == 48)
+        << "Clear drops the in-flight job and the bytes, keeping the prefetch size";
+    EXPECT_TRUE(cleared.visibleIcons[0].empty() && cleared.visibleIcons[1].empty() && cleared.visibleIcons[2].empty())
+        << "Clear drops every owner's visible icons (Start, Launchpad, Spotlight)";
+}
+
+TEST(IconCacheTest, IconPackEntriesAndLiveEntries)
+{
+    EXPECT_TRUE(IsIconPackEntry(kStartKey) && IsIconPackEntry(kLaunchpadKey) && IsIconPackEntry(kSpotlightKey) && IsIconPackEntry(kTrayKey) &&
+                IsIconPackEntry(kNotifyKey) && IsIconPackEntry(kStacksKey))
+        << "an icon pack replaces the logo, Launchpad, Spotlight, the tray, notifications and the folder stack";
+    EXPECT_FALSE(IsIconPackEntry(kStatusKey) || IsIconPackEntry(kImeKey) || IsIconPackEntry(kMusicKey) || IsIconPackEntry(kDesktopKey) ||
+                 IsIconPackEntry(kMoreKey) || IsIconPackEntry(kClockKey))
+        << "the status ring, input method letter, now-playing bars, Show Desktop, overflow and clock keep their own mark";
 }
 
 TEST(IconCacheTest, SquircleMask)

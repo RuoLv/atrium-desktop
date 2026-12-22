@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>下载</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#功能"><b>功能</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#开始使用"><b>开始使用</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README_EN.md"><b>English</b></a><br>
-  <a href="docs/DESIGN.md">设计规范</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/DESIGN_EN.md">Design Guidelines</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS.md">控件库</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS_EN.md">Control Library</a>
+  <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>下载</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#功能"><b>功能</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#开始使用"><b>开始使用</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/FAQ.md"><b>常见问题</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README_EN.md"><b>English</b></a><br>
+  <a href="docs/DESIGN.md">设计规范</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/DESIGN_EN.md">Design Guidelines</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS.md">控件库</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS_EN.md">Control Library</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/ICONS.md">图标库</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/ICONS_EN.md">Icon Library</a>
 </p>
 
 <p align="center">
@@ -59,7 +59,7 @@ Windows 的桌面是几代设计叠起来的：任务栏、托盘、开始菜单
 - 左边是开始、启动台和聚焦搜索的入口；右边依次是文件堆栈、托盘、输入法、状态圆环、正在播放、时钟和通知，每一项都可以在设置中心里单独关掉。应用有未读消息时图标上带红色数字，要你处理时它的底板会亮起来。
 - 指针停在打开的应用上，会显示它每个窗口的实时预览，可以直接切换或关闭。
 - 右键图标和 Windows 任务栏一样，列出程序自己的跳转列表：已固定和最近的文件、文件夹、工作区，以及程序提供的任务（如浏览器的新窗口、无痕窗口）；还可以以管理员身份运行、查看属性。设置中心里可以关掉，恢复简单的菜单。
-- 固定的应用可以拖动排序；前台应用全屏或最大化时，栏会让开（也可以设成常驻或一直隐藏）。游戏、视频等铺满整个屏幕的应用在前台时，指针碰到底边也不会唤出任务栏，和 Windows 任务栏一样，不会把全屏游戏挤回桌面。打开后，Win + 1…9 可以直接打开栏上的应用。
+- 固定的应用可以拖动排序；前台应用全屏或最大化时，栏会让开（也可以设成常驻或自动隐藏）。游戏、视频等铺满整个屏幕的应用在前台时，指针碰到底边也不会唤出任务栏，和 Windows 任务栏一样，不会把全屏游戏挤回桌面。打开后，Win + 1…9 可以直接打开栏上的应用。
 - 多显示器：在另一块屏幕底边停留即可唤出 Dock；也可固定到主屏、指定屏幕，或在所有屏幕显示任务栏。在设置中心的“显示器”页可选择任务栏应用显示在所有屏幕、主屏和窗口所在屏、或仅窗口所在屏，并调整跨屏停留时间。
 - 小组件与台前调度可单独选择桌面显示器。目标屏幕断开时临时回到主屏，重新连接后自动恢复。
 - 打开“神奇效果”后，最小化的窗口会像 macOS 一样弯曲着流进它在栏上的图标，从栏上恢复时再从图标里流出来。
@@ -110,6 +110,12 @@ Windows 的桌面是几代设计叠起来的：任务栏、托盘、开始菜单
 - **精确查找**：支持 Everything 风格的写法：`ext:pdf` 按扩展名，`size:>10mb` 按大小，`dm:7d` 按修改时间，`folder:` / `file:` 只要文件夹或文件，`-词` 排除，`*` 通配，带 `\` 的词按路径匹配。
 - **安全**：服务以 `LocalSystem` 运行在 `%ProgramFiles%\Atrium\Indexer`，只通过本机命名管道 `\\.\pipe\AtriumIndexer` 应答，不接受远程连接；查询按提问的用户过滤，看不到其他用户个人文件夹里的东西；Atrium 连接时也会核实对方确实是系统服务。在设置中心关闭增强搜索或卸载 Atrium 时，服务一并移除。
 
+#### 搜索 WSL 文件
+
+聚焦搜索默认同时查找 Windows 文件和正在运行的 WSL 发行版中的用户主目录，不需要开启增强搜索。切换到「文件」范围时，输入框下方会显示「全部 · Windows · WSL」筛选标签，可直接切换文件来源；在任意范围只想搜 Linux 文件时，也可以输入 `wsl: 预算 ext:pdf` 按名称和类型搜索，或输入 `wsl: /home/alice/projects/` 按路径查找。只输入 `wsl:` 会列出可用的主目录。按回车打开，Ctrl + 回车在资源管理器中定位。关闭「设置 → 聚焦搜索 → 搜索 WSL 文件」后，Atrium 不再读取 WSL，`wsl:` 也不再返回结果。没有安装 WSL 时不显示这个开关。
+
+Atrium 按需读取当前用户的主目录，在内存中缓存文件名和元数据 30 秒，过期后下次查询时更新。需要发行版提供 GNU `find` 和 `realpath`。跳过已停止的发行版、Docker 和 Rancher 的内部发行版、隐藏目录、`node_modules`、`__pycache__`、符号链接和其他挂载的文件系统。搜索词不会传给 Linux，WSL 文件路径也不会交给系统索引服务。
+
 ### 开始菜单
 
 <p align="center">
@@ -138,6 +144,10 @@ Windows 的桌面是几代设计叠起来的：任务栏、托盘、开始菜单
 - 打开后直接打字就能搜索，逐字筛选。
 - 按住图标拖动可以重新排列；右键应用弹出和任务栏一样的菜单。
 - 可以选窗口模式或铺满全屏，玻璃可以跟随任务栏，也可以压暗。
+
+### 图标包
+
+装一套自己的图标：导入 `.zip` 图标包或一个按应用命名的图片文件夹，Dock、开始菜单、启动台和聚焦搜索里的应用图标会一起换掉；菜单栏上固定的应用、通知卡片上的来源应用图标，以及控制中心声音页里每个应用的小图标也能由包里的图片替换；任务栏自己的入口（开始标志、启动台、聚焦搜索、托盘、通知、文件堆栈）同样可以换。设置中心的“应用图标”页可以预览、切换和移除已启用的图标包，或随时回到 Windows 的图标。一个包可以用 `pack.json` 精确指定每个应用和入口，也可以什么都不写，按文件名自动匹配；实时绘制的入口、文件与文件夹图标、托盘图标、Atrium 自己的通知图标和专辑封面不受影响。格式与匹配规则见 [docs/ICON-PACKS.md](docs/ICON-PACKS.md)。
 
 ### 文件堆栈
 
@@ -268,10 +278,12 @@ Atrium 的发布包没有代码签名，每个新版本的文件在 Windows 那�
 
 - **设计规范**：[docs/DESIGN.md](docs/DESIGN.md)。网格、排版、色彩、材质、层级、形状、图标、动效、状态与各组件的规则。
 - **控件库**：[docs/CONTROLS.md](docs/CONTROLS.md)。每种控件的结构、尺寸与状态，原生界面与设置中心按同一份定义实现。
-- **图标**：[assets/icons](assets/icons)。Atrium 自己维护的 SVG 母版，不使用图标字体；网格、描边与图标框见 [设计规范 §7](docs/DESIGN.md#7-图标)。
+- **图标库**：[docs/ICONS.md](docs/ICONS.md)。图标的画法、网格与关键线、描边、颜色、命名，以及“一个含义一个图标”的对照表；母版是 [assets/icons](assets/icons) 下 Atrium 自己维护的 SVG，不使用图标字体。
 - **设计 token**：[docs/design-tokens.json](docs/design-tokens.json)。原生与设置中心的常量都由它生成。
 
 设置中心的“设计语言”页可以直接查看与试用这些规则。
+
+<p align="center"><img src="docs/images/icons.svg" alt="Atrium 的图标" width="720"></p>
 
 ## 参与贡献
 

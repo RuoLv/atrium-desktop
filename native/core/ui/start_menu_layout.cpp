@@ -571,7 +571,7 @@ void StartMenu::EndDrag(bool commit)
         apps_ = catalog_.StartApps();
         pins_ = catalog_.StartPins();
         pinGroups_ = catalog_.StartPinGroups();
-        Rebuild();
+        Rebuild(true);
     }
     if (d.on && commit) {
         const float dropX = d.x - d.grabX, dropY = d.y - d.grabY;

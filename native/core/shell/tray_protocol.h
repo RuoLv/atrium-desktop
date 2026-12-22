@@ -65,6 +65,25 @@ inline void EncodeCallback(UINT version, UINT uid, UINT notification, POINT at, 
     }
 }
 
+// Updates an icon's protocol version from a Shell_NotifyIcon call. NIM_SETVERSION
+// is authoritative (even for 0). Before it is seen — an icon learnt from NIM_MODIFY,
+// or whose NIM_SETVERSION was missed — NIF_SHOWTIP (defined only for version 4) or
+// a non-balloon uVersion of 3/4 tells us the version the app speaks with Explorer.
+inline void UpdateHostIconVersion(UINT& version, bool& explicitVersion, DWORD message, UINT uFlags, bool hasVersion, UINT uVersion)
+{
+    if (message == NIM_SETVERSION) {
+        if (hasVersion)
+            version = uVersion, explicitVersion = true;
+        return;
+    }
+    if (explicitVersion || (message != NIM_ADD && message != NIM_MODIFY))
+        return;
+    if (uFlags & NIF_SHOWTIP)
+        version = NOTIFYICON_VERSION_4;
+    else if (hasVersion && !(uFlags & NIF_INFO) && (uVersion == NOTIFYICON_VERSION || uVersion == NOTIFYICON_VERSION_4))
+        version = uVersion;
+}
+
 // Outcome of a forwarded Shell_NotifyIcon call: Explorer's answer wins when non-zero;
 // when Explorer is absent or refuses, the host still accepts a valid live window's NIM_ADD
 // or an already-known icon's NIM_MODIFY/NIM_SETVERSION/NIM_DELETE (unknown NIM_MODIFY stays 0 for probing).

@@ -180,9 +180,10 @@ struct HostIcon {
     std::wstring key;  // "guid:{...}" or "hwnd:<hwnd>:<uid>"
     HWND hwnd = nullptr;
     UINT uid = 0;
-    UINT callback = 0; // 0: the app takes no clicks
-    UINT version = 0;  // NOTIFYICON_VERSION; 0 for the oldest protocol
-    bool showTip = false; // NIF_SHOWTIP: a version 4 app wants the standard tooltip, no popup requests
+    UINT callback = 0;       // 0: the app takes no clicks
+    UINT version = 0;        // NOTIFYICON_VERSION; 0 for the oldest protocol
+    bool versionExplicit = false; // true once NIM_SETVERSION set `version`
+    bool showTip = false;    // NIF_SHOWTIP: a version 4 app wants the standard tooltip, no popup requests
     std::wstring tip;
     std::wstring exe;           // lower-case full path of the window's process
     std::wstring packageFamily; // lower-case MSIX package family name when known
@@ -251,6 +252,9 @@ template<class IconT> inline void ApplyHostOwnerAndResetStaleArtwork(IconT& icon
 {
     if (ApplyHostOwnerIdentity(icon.hwnd, icon.pid, icon.exe, icon.packageFamily, msgHwnd, livePid, didQuery, queriedPid, std::move(queriedExe),
                                std::move(queriedFamily))) {
+        icon.version = 0;
+        icon.versionExplicit = false;
+        icon.showTip = false;
         icon.image.reset();
         icon.imageVersion = 0;
         icon.imageIsFallback = false;
@@ -369,6 +373,37 @@ template<class IconMap> inline std::vector<FlashingTrayIcon> CollectFlashingIcon
         if (icon.flash.until > now && (!icon.exe.empty() || icon.pid != 0))
             out.push_back({key, icon.exe, icon.tip, icon.pid, icon.hwnd});
     return out;
+}
+
+// Explorer's Shell_TrayWnd properties read by SHCore!GetDpiForShellUIComponent;
+// missing on the first Shell_TrayWnd makes it fall back to 96 DPI.
+inline constexpr const wchar_t* kTaskbarDpiProps[] = {
+    L"TaskbarDPI_AllTaskbars",
+    L"TaskbarDPI_NotificationArea",
+    L"TaskbarDPI_Deskband",
+};
+
+inline void MirrorTaskbarDpiProps(HWND target, HWND source)
+{
+    if (!target)
+        return;
+    for (const wchar_t* prop : kTaskbarDpiProps) {
+        const HANDLE want = source ? GetPropW(source, prop) : nullptr;
+        if (want == GetPropW(target, prop))
+            continue;
+        if (want)
+            SetPropW(target, prop, want);
+        else
+            RemovePropW(target, prop);
+    }
+}
+
+inline void RemoveTaskbarDpiProps(HWND target)
+{
+    if (!target)
+        return;
+    for (const wchar_t* prop : kTaskbarDpiProps)
+        RemovePropW(target, prop);
 }
 
 } // namespace tray

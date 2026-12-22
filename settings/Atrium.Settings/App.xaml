@@ -11,7 +11,7 @@
                 <ResourceDictionary Source="DesignColors.xaml" />
                 <ResourceDictionary Source="ContinuousControls.xaml" />
             </ResourceDictionary.MergedDictionaries>
-            <!-- ============ Tokens (DESIGN.md §2, §3, §17) ============
+            <!-- ============ Tokens (DESIGN.md §2, §3, §19) ============
                  Surface and function colours live in DesignColors.xaml; only WinUI's
                  control brush bindings and accent ramps stay here. -->
             <ResourceDictionary.ThemeDictionaries>
@@ -287,7 +287,7 @@
             <Style x:Key="InspectorPageStyle" TargetType="StackPanel">
                 <Setter Property="Spacing" Value="24" />
             </Style>
-            <!-- A row of the inspector: no card, a little air above and below (DESIGN.md §17). -->
+            <!-- A row of the inspector: no card, a little air above and below (DESIGN.md §19). -->
             <Style x:Key="FlatRowStyle" TargetType="StackPanel">
                 <Setter Property="Spacing" Value="8" />
                 <Setter Property="Padding" Value="4,8,4,12" />

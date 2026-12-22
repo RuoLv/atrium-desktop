@@ -5,6 +5,12 @@
 #include "shell/monitor_brightness.h"
 #include "shell/wifi.h"
 
+#include <windows.h>
+#include <winioctl.h>
+#include <bthdef.h>
+#include <bthioctl.h>
+#include <bluetoothapis.h>
+
 #include <winrt/Windows.Devices.Bluetooth.h>
 #include <winrt/Windows.Devices.Enumeration.h>
 #include <winrt/Windows.Devices.Radios.h>
@@ -32,6 +38,7 @@ template<typename DeviceT> void CollectBluetoothDevices(bool lowEnergy, std::vec
         BluetoothDevice b;
         b.name = std::wstring(d.Name());
         b.lowEnergy = lowEnergy;
+        b.deviceIds.push_back(std::wstring(d.Id()));
         const winrt::Windows::Foundation::IInspectable read = d.Properties().TryLookup(kContainerProperty);
         const auto container = read.try_as<winrt::Windows::Foundation::IReference<winrt::guid>>();
         if (container) {
@@ -42,6 +49,7 @@ template<typename DeviceT> void CollectBluetoothDevices(bool lowEnergy, std::vec
             if (auto dev = DeviceT::FromIdAsync(d.Id()).get()) {
                 b.connected = dev.ConnectionStatus() == Bluetooth::BluetoothConnectionStatus::Connected;
                 b.kind = KindOf(dev);
+                b.address = dev.BluetoothAddress();
             }
         } catch (const winrt::hresult_error& error) {
             Log(L"radios: reading %s Bluetooth device state failed (0x%08X)", lowEnergy ? L"LE" : L"classic", unsigned(error.code()));
@@ -142,10 +150,16 @@ std::vector<BluetoothDevice> ListBluetooth()
             continue;
         }
         it->connected |= b.connected;
+        it->lowEnergy &= b.lowEnergy;
         if (it->container.empty())
             it->container = b.container;
         if (it->kind == BluetoothKind::Other)
             it->kind = b.kind;
+        if (it->address == 0)
+            it->address = b.address;
+        for (const std::wstring& id : b.deviceIds)
+            if (std::ranges::find(it->deviceIds, id) == it->deviceIds.end())
+                it->deviceIds.push_back(id);
     }
     try {
         AddAudioAndBatteries(out);
@@ -154,6 +168,62 @@ std::vector<BluetoothDevice> ListBluetooth()
     }
     std::ranges::stable_sort(out, [](const BluetoothDevice& a, const BluetoothDevice& b) { return a.connected > b.connected; });
     return out;
+}
+
+bool DisconnectBluetooth(const BluetoothDevice& device)
+{
+    if (device.audio && ConnectBluetoothAudio(device.container, device.name, false))
+        return true;
+    if (device.address == 0)
+        return false;
+    BLUETOOTH_FIND_RADIO_PARAMS params{sizeof(params)};
+    HANDLE radio = nullptr;
+    HBLUETOOTH_RADIO_FIND find = BluetoothFindFirstRadio(&params, &radio);
+    if (!find) {
+        Log(L"radios: no Bluetooth radio handle available for disconnect");
+        return false;
+    }
+    bool disconnected = false;
+    BTH_ADDR addr = device.address;
+    do {
+        DWORD returned = 0;
+        if (DeviceIoControl(radio, IOCTL_BTH_DISCONNECT_DEVICE, &addr, sizeof(addr), nullptr, 0, &returned, nullptr))
+            disconnected = true;
+        CloseHandle(radio);
+        radio = nullptr;
+    } while (BluetoothFindNextRadio(find, &radio));
+    BluetoothFindRadioClose(find);
+    Log(L"radios: disconnect Bluetooth device via IOCTL: %s", disconnected ? L"asked" : L"refused");
+    return disconnected;
+}
+
+bool ForgetBluetooth(const BluetoothDevice& device)
+{
+    bool unpaired = false;
+    for (const std::wstring& id : device.deviceIds) {
+        if (id.empty())
+            continue;
+        try {
+            const auto info = Enumeration::DeviceInformation::CreateFromIdAsync(id).get();
+            const auto result = info.Pairing().UnpairAsync().get();
+            const auto status = result.Status();
+            if (status == Enumeration::DeviceUnpairingResultStatus::Unpaired || status == Enumeration::DeviceUnpairingResultStatus::AlreadyUnpaired) {
+                unpaired = true;
+            }
+        } catch (const winrt::hresult_error& error) {
+            Log(L"radios: unpairing Bluetooth device failed (0x%08X)", unsigned(error.code()));
+        }
+    }
+    if (!unpaired && device.address != 0) {
+        BLUETOOTH_ADDRESS addr{};
+        addr.ullLong = device.address;
+        const DWORD err = BluetoothRemoveDevice(&addr);
+        unpaired = err == ERROR_SUCCESS || err == ERROR_NOT_FOUND;
+        if (!unpaired)
+            Log(L"radios: BluetoothRemoveDevice failed (%lu)", err);
+    }
+    Log(L"radios: forget Bluetooth device: %s", unpaired ? L"done" : L"failed");
+    return unpaired;
 }
 
 BluetoothKind BluetoothKindOfClass(uint32_t classOfDevice)

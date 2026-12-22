@@ -75,6 +75,7 @@ std::wstring WeatherCachePath();
 bool IsValidWeatherCoords(double lat, double lon);
 bool ParseWeatherCoords(const std::wstring& text, double& lat, double& lon);
 bool ParseWeatherLocationJson(const std::string& body, int serviceIndex, double& lat, double& lon, std::wstring& city);
+std::wstring CachedWeatherCity(const Weather& w, double lat, double lon, bool english);
 bool WeatherCacheMatches(const Weather& w, const WeatherLocationOverride& loc, bool english);
 bool ParseWeatherGeocodingJson(const std::string& body, double& lat, double& lon, std::wstring& resolvedCity, const std::wstring& preferredCountry = {},
                                const std::wstring& preferredRegion = {});

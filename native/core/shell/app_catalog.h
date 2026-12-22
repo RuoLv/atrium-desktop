@@ -12,6 +12,7 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -21,6 +22,7 @@
 namespace atrium {
 
 struct StartPinGroup;
+class IconPack;
 
 struct CatalogApp {
     std::wstring name;    // display name
@@ -62,7 +64,9 @@ public:
     StartLayoutRefreshStatus StartLayoutStatus() const;
     bool Loaded() const;
     std::vector<CatalogApp> Apps() const; // sorted by name (user locale)
-    std::vector<CatalogApp> StartApps() const; // apps plus the worker's Windows settings/tool index
+    using StartSnapshot = std::shared_ptr<const std::vector<CatalogApp>>;
+    StartSnapshot StartIndex() const;
+    std::vector<CatalogApp> StartApps() const { return *StartIndex(); } // apps plus the worker's Windows settings/tool index
     // Pinned to the Windows start menu (not the taskbar: those are the bar's pins).
     std::vector<CatalogApp> StartPins() const;
     // Windows 10 start menu groups/folders (empty on Windows 11).
@@ -71,6 +75,13 @@ public:
     // The All apps list's folders holding two apps or more (read with the apps).
     std::vector<CatalogFolder> StartFolders() const;
     IconImage Icon(const std::wstring& id, int px); // empty until loaded
+    // The active icon pack's pictures replace the apps' own (nullptr: Windows' own icons); Windows'
+    // settings, tools and places keep theirs. The icon cache is dropped and the generation changes;
+    // every icon is read again on the next paint.
+    void SetIconPack(std::shared_ptr<IconPack> pack);
+    // Changes whenever the pack changes: the Start menu, Launchpad and Spotlight drop their drawn
+    // bitmaps on it.
+    uint64_t IconGeneration() const;
     // The start pins' icons at `px` are read after every refresh, so the start
     // menu's first opening shows them at once (requests for icons on screen go first).
     void PrefetchStartIcons(int px);
@@ -116,7 +127,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     std::vector<CatalogApp> apps_, startPins_;
-    std::vector<CatalogApp> startApps_;
+    StartSnapshot startApps_ = std::make_shared<const std::vector<CatalogApp>>();
     std::vector<CatalogFolder> startPinGroups_, startFolders_;
     // Worker only: the exported layout and the layout file's time it is from.
     std::vector<std::pair<std::wstring, std::wstring>> layout_; // key (packagedAppId | desktopAppLink), value
@@ -127,11 +138,14 @@ private:
     uint64_t layoutRefreshRequestedSeq_ = 0, layoutRefreshCompletedSeq_ = 0, layoutRefreshSucceededSeq_ = 0;
     void QueuePrefetch(); // under mutex_
     void PruneIcons(bool sweepStale = false); // under mutex_
+    const CatalogApp* FindAppUnlocked(const std::wstring& id) const; // worker only, under mutex_
     bool RefreshStartLayout(bool force); // worker only
     std::vector<CatalogApp> ResolveStartLayoutPins(const std::vector<CatalogApp>& apps, std::vector<CatalogFolder>& pinGroups) const;
     void RunRefresh(bool forceLayout, uint64_t layoutSeq);
     void RunIconJob(const IconKey& job);
     AppIconCache cache_;
+    std::shared_ptr<IconPack> iconPack_;
+    uint64_t iconGeneration_ = 0;
     std::thread thread_;
 };
 

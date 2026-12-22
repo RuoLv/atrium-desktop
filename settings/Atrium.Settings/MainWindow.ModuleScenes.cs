@@ -767,6 +767,7 @@ public sealed partial class MainWindow
                 tile.Sub.Foreground = on ? ink.AccentText : ink.Sub;
                 tile.Sub.Opacity = (on ? 0.8 : 1) * fade;
                 tile.Sub.Text = action ? Loc.T(ModuleNote(id))
+                    : id == "vpn" ? Loc.T("Not connected")
                     : !on ? Loc.T("Off")
                     : !wide ? Loc.T("On")
                     : Loc.T(M.CurrentSettings.StageOnRight ? "On · recent apps on the right" : "On · recent apps on the left");

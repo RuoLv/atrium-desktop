@@ -274,6 +274,11 @@ struct MediaSessionWatcher::Impl {
         }
         SetEvent(wake_.handle);
     }
+    void Reconnect()
+    {
+        reconnect_.store(true);
+        SetEvent(wake_.handle);
+    }
     void SetSamplingActive(bool barVisible)
     {
         samplingActive_.store(barVisible, std::memory_order_release);
@@ -290,6 +295,7 @@ private:
     HWND notify_;
     UINT stateMsg_;
     std::function<void(float, bool)> onPeak_;
+    std::atomic<bool> reconnect_{false};
     std::atomic<bool> stop_{false}, samplingActive_{true}, cardVisible_{false};
     ScopedHandle stopEvent_{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     ScopedHandle wake_{CreateEventW(nullptr, FALSE, TRUE, nullptr)};
@@ -730,6 +736,11 @@ private:
         bool woke = true;
         double refreshedMs = 0;
         while (!stop_.load(std::memory_order_acquire)) {
+            // Resume may leave the old manager alive but no longer delivering events.
+            if (reconnect_.exchange(false)) {
+                ResetManager();
+                woke = true;
+            }
             if (!EnsureManager()) {
                 WaitForSingleObject(stopEvent_.handle, 5000);
                 continue;
@@ -776,6 +787,8 @@ MediaSessionWatcher::MediaSessionWatcher(HWND notify, UINT stateMsg, std::functi
 {
 }
 MediaSessionWatcher::~MediaSessionWatcher() = default;
+
+void MediaSessionWatcher::Reconnect() { impl_->Reconnect(); }
 
 void MediaSessionWatcher::SetFilter(bool showPaused, std::wstring appMode, std::vector<std::wstring> apps)
 {

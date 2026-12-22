@@ -20,7 +20,7 @@
                 <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
             </Grid>
         </Border>
-        <!-- The apps kept on the menu bar (menuBarApps), chosen in Launchpad, listed as the notification sources are -->
+        <!-- The apps kept on the menu bar (menuBarApps): chosen with Add app…, or dragged from the tray panel -->
         <StackPanel Margin="0,16,0,0">
             <Grid Margin="0,0,0,8">
                 <TextBlock Text="Apps on the menu bar" Style="{StaticResource SectionStyle}" Margin="4,0,0,0" VerticalAlignment="Center" />
@@ -28,7 +28,7 @@
                     <TextBlock x:Name="MenuBarAppCount" x:FieldModifier="internal" Style="{StaticResource FootnoteStyle}" VerticalAlignment="Center"
                                Margin="0,0,8,0" Typography.NumeralAlignment="Tabular" />
                     <Button x:Name="AddAppsButton" x:FieldModifier="internal" Content="Add app…" Style="{StaticResource PrimaryButtonStyle}"
-                            ToolTipService.ToolTip="Choose them in Launchpad. They sit left of the menu bar's entries as in the tray: an app's tray icon, its red dot for news, its clicks and its menu." />
+                            ToolTipService.ToolTip="Choose apps in Launchpad. They stay on the menu bar as shortcuts, or show their live tray icon while running." />
                 </StackPanel>
             </Grid>
             <Border x:Name="MenuBarAppsGroup" x:FieldModifier="internal" Style="{StaticResource GroupStyle}">
@@ -69,11 +69,18 @@
                     <StackPanel x:Name="MenuBarAppsEmpty" x:FieldModifier="internal" Visibility="Collapsed" Padding="24"
                                 Spacing="8" HorizontalAlignment="Center">
                         <TextBlock Text="No apps on the menu bar yet" Style="{StaticResource EmptyTitleStyle}" />
-                        <TextBlock Text="Choose apps with Add app… to keep their tray icons on the menu bar."
+                        <TextBlock Text="Add apps with Add app…, or drag a running app's icon from the tray panel onto the menu bar."
                                    Style="{StaticResource EmptyNoteStyle}" MaxWidth="360" />
                     </StackPanel>
                 </Grid>
             </Border>
+            <local:ToggleTile x:Name="MenuBarRunningOnlySwitch" x:FieldModifier="internal" Margin="0,12,0,0"
+                              Title="Only show running apps" SwitchName="Only show running apps"
+                              Toggled="OnMenuBarRunningOnlyToggled"
+                              Note="On, a pinned app appears on the menu bar only while it is running (it has a tray icon). Off, every pinned app stays on the bar as a shortcut, and clicking one starts it." />
+            <TextBlock
+                Text="Drag a running app's icon from the tray panel onto the menu bar. Off, a pinned app stays there as a shortcut; on, it appears only while it is running."
+                Style="{StaticResource RowNoteStyle}" Margin="6,2,6,0" TextWrapping="Wrap" />
         </StackPanel>
     </StackPanel>
 </UserControl>

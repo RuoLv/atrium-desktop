@@ -671,17 +671,18 @@ static class Stub {
         Stop-CaseProcesses $c.Dir $tracked.ToArray()
     }
     Write-Host 'Case 7f passed (unified cache result mutex aligned with ReleaseInstaller and blocked concurrent update).'
-    # Case 8: Update-SearchService upgrades existing build-3 AtriumIndexer service and skips when already at bundled build
+    # Case 8: upgrade the previously shipped indexer and skip a matching service.
+    $installedBuild = 4
     $protoText = Get-Content -LiteralPath (Join-Path $project 'native\indexer\index_protocol.h') -Raw -Encoding UTF8
     if ($protoText -notmatch 'kIndexerBuild\s*=\s*(\d+)') { throw 'Case 8: missing kIndexerBuild in index_protocol.h' }
     $bundledBuild = [int]$Matches[1]
-    if ($bundledBuild -lt 4) { throw "Case 8: expected bumped kIndexerBuild >= 4, got $bundledBuild" }
+    if ($bundledBuild -le $installedBuild) { throw "Case 8: expected kIndexerBuild > $installedBuild, got $bundledBuild" }
     $c8Dir = Join-Path $fixtureRoot 'case8-indexer-upgrade'
     $c8BundledRoot = Join-Path $c8Dir 'pkg'; $c8InstalledDir = Join-Path $c8Dir 'installed'
     New-Item -ItemType Directory -Path $c8BundledRoot, $c8InstalledDir -Force | Out-Null
     $c8InstExe = Join-Path $c8InstalledDir 'AtriumIndexer.exe'
     $c8NewExe = Join-Path $c8BundledRoot 'AtriumIndexer.exe'
-    foreach ($pair in @(@($c8InstExe, 3), @($c8NewExe, $bundledBuild))) {
+    foreach ($pair in @(@($c8InstExe, $installedBuild), @($c8NewExe, $bundledBuild))) {
         $csPath = Join-Path $c8Dir ("idx-$($pair[1]).cs")
         Set-Content -LiteralPath $csPath -Encoding UTF8 -Value @"
 using System.Reflection;
@@ -715,14 +716,14 @@ class IndexerStub { static void Main() {} }
     }
     $upgradeCalls = @(& $invokeSearchUpgrade $fnAst.Extent.Text $c8BundledRoot $c8InstExe)
     if ($upgradeCalls.Count -ne 1 -or $upgradeCalls[0] -notmatch '--install') {
-        throw "Case 8: expected build 3 -> $bundledBuild upgrade invocation, got: $($upgradeCalls -join '; ')"
+        throw "Case 8: expected build $installedBuild -> $bundledBuild upgrade invocation, got: $($upgradeCalls -join '; ')"
     }
     Copy-Item -LiteralPath $c8NewExe -Destination $c8InstExe -Force
     $skipCalls = @(& $invokeSearchUpgrade $fnAst.Extent.Text $c8BundledRoot $c8InstExe)
     if ($skipCalls.Count -ne 0) {
         throw "Case 8: expected same-build $bundledBuild service to be skipped, got: $($skipCalls -join '; ')"
     }
-    Write-Host "Case 8 passed (Update-SearchService upgrades build 3 -> $bundledBuild and skips matching build)."
+    Write-Host "Case 8 passed (Update-SearchService upgrades build $installedBuild -> $bundledBuild and skips matching build)."
     Write-Host 'Updater regressions passed (all cases).'
 } finally {
     Stop-CaseProcesses $fixtureRoot

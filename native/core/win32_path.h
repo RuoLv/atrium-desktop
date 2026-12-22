@@ -378,6 +378,14 @@ inline bool StartsWithCaseInsensitive(std::wstring_view s, std::wstring_view pre
     return s.size() >= prefix.size() && FoldCase(std::wstring(s.substr(0, prefix.size()))) == FoldCase(std::wstring(prefix));
 }
 
+// Catalog entries and saved pins can carry a complete parsing name instead of an AppsFolder-relative ID.
+inline std::wstring ShellParsingName(const std::wstring& id)
+{
+    if (StartsWithCaseInsensitive(id, L"shell:"))
+        return id;
+    return (id.starts_with(L"::{") ? L"shell:" : L"shell:AppsFolder\\") + id;
+}
+
 inline std::wstring TranslateNtDevicePath(std::wstring_view ntPath, const std::vector<DosDeviceDrive>& drives)
 {
     if (ntPath.empty())

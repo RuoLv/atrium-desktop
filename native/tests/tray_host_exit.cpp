@@ -153,4 +153,96 @@ TEST(TrayHostExitTest, QueryShellIconRectWireFormat)
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
 }
 
+TEST(TrayHostExitTest, MirrorsOnlyTaskbarDpiPropsAndRemovesOnClearOrTeardown)
+{
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"AtriumTrayDpiPropsTest";
+    RegisterClassExW(&wc);
+    HWND source = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    HWND target = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+    ASSERT_NE(source, nullptr);
+    ASSERT_NE(target, nullptr);
+
+    auto listProps = [](HWND hwnd) {
+        std::map<std::wstring, HANDLE> out;
+        EnumPropsExW(
+            hwnd,
+            [](HWND, LPWSTR key, HANDLE data, ULONG_PTR ctx) -> BOOL {
+                if (reinterpret_cast<uintptr_t>(key) >= 0x10000)
+                    reinterpret_cast<std::map<std::wstring, HANDLE>*>(ctx)->emplace(key, data);
+                return TRUE;
+            },
+            reinterpret_cast<ULONG_PTR>(&out));
+        return out;
+    };
+
+    const auto dpiHandle = [](uintptr_t dpi) { return reinterpret_cast<HANDLE>(dpi); };
+
+    // Null target is a safe no-op.
+    tray::MirrorTaskbarDpiProps(nullptr, source);
+    tray::RemoveTaskbarDpiProps(nullptr);
+
+    // Populate source with the three DPI props plus other Explorer props that must NOT be mirrored.
+    SetPropW(source, L"TaskbarDPI_AllTaskbars", dpiHandle(168));
+    SetPropW(source, L"TaskbarDPI_NotificationArea", dpiHandle(144));
+    SetPropW(source, L"TaskbarDPI_Deskband", dpiHandle(120));
+    SetPropW(source, L"TaskbarMonitor", dpiHandle(0x1234));
+    SetPropW(source, L"AllowConsentToStealFocus", dpiHandle(1));
+    SetPropW(source, L"IsAutoHideEnabled", dpiHandle(1));
+    SetPropW(source, L"TaskbarVisible", dpiHandle(0));
+    SetPropW(source, L"TaskbandHWND", dpiHandle(0x5678));
+
+    tray::MirrorTaskbarDpiProps(target, source);
+    auto props = listProps(target);
+    EXPECT_EQ(props.size(), 3u);
+    EXPECT_EQ(props[L"TaskbarDPI_AllTaskbars"], dpiHandle(168));
+    EXPECT_EQ(props[L"TaskbarDPI_NotificationArea"], dpiHandle(144));
+    EXPECT_EQ(props[L"TaskbarDPI_Deskband"], dpiHandle(120));
+    EXPECT_FALSE(props.contains(L"TaskbarMonitor"));
+    EXPECT_FALSE(props.contains(L"AllowConsentToStealFocus"));
+    EXPECT_FALSE(props.contains(L"IsAutoHideEnabled"));
+    EXPECT_FALSE(props.contains(L"TaskbarVisible"));
+    EXPECT_FALSE(props.contains(L"TaskbandHWND"));
+
+    // DPI change updates changed values and removes properties absent on source (not leaving a null entry).
+    SetPropW(source, L"TaskbarDPI_AllTaskbars", dpiHandle(192));
+    SetPropW(source, L"TaskbarDPI_NotificationArea", dpiHandle(96));
+    RemovePropW(source, L"TaskbarDPI_Deskband");
+    tray::MirrorTaskbarDpiProps(target, source);
+    props = listProps(target);
+    EXPECT_EQ(props.size(), 2u);
+    EXPECT_EQ(props[L"TaskbarDPI_AllTaskbars"], dpiHandle(192));
+    EXPECT_EQ(props[L"TaskbarDPI_NotificationArea"], dpiHandle(96));
+    EXPECT_FALSE(props.contains(L"TaskbarDPI_Deskband"));
+
+    // Missing source (e.g. Explorer absent during restart) removes mirrored DPI props without touching others.
+    SetPropW(target, L"TaskbandHWND", dpiHandle(0x5678));
+    tray::MirrorTaskbarDpiProps(target, nullptr);
+    props = listProps(target);
+    EXPECT_EQ(props.size(), 1u);
+    EXPECT_EQ(props[L"TaskbandHWND"], dpiHandle(0x5678));
+
+    // Teardown removes all three DPI props and leaves unrelated props intact.
+    SetPropW(source, L"TaskbarDPI_Deskband", dpiHandle(192));
+    tray::MirrorTaskbarDpiProps(target, source);
+    EXPECT_EQ(listProps(target).size(), 4u);
+    tray::RemoveTaskbarDpiProps(target);
+    props = listProps(target);
+    EXPECT_EQ(props.size(), 1u);
+    EXPECT_EQ(props[L"TaskbandHWND"], dpiHandle(0x5678));
+
+    RemovePropW(target, L"TaskbandHWND");
+    tray::RemoveTaskbarDpiProps(source);
+    RemovePropW(source, L"TaskbarMonitor");
+    RemovePropW(source, L"AllowConsentToStealFocus");
+    RemovePropW(source, L"IsAutoHideEnabled");
+    RemovePropW(source, L"TaskbarVisible");
+    RemovePropW(source, L"TaskbandHWND");
+    DestroyWindow(target);
+    DestroyWindow(source);
+    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+}
+
 } // namespace

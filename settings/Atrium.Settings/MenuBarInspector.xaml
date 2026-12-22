@@ -12,6 +12,23 @@
             <TextBlock Text="Menu bar" Style="{StaticResource SectionStyle}" />
             <local:ToggleTile x:Name="MenuBarSwitch" x:FieldModifier="internal" Title="Menu bar" SwitchName="Menu bar" Flat="True"
                               Note="A menu bar at the top of the main display, as on macOS: Atrium at the left opens these settings, the status and time are on the right. Maximized windows end below it." />
+            <!-- When it steps aside, as the taskbar's Visibility: never keeps its strip, fullscreen takes it for a maximized or full-screen window -->
+            <StackPanel Style="{StaticResource FlatRowStyle}">
+                <TextBlock Text="Visibility" Style="{StaticResource RowTitleStyle}" />
+                <local:SegmentTrack>
+                    <RadioButton x:Name="MenuBarHideNever" x:FieldModifier="internal" GroupName="menubarhide" Content="Visible" Tag="never"
+                                 Style="{StaticResource SegmentStyle}" />
+                    <RadioButton x:Name="MenuBarHideFullscreen" x:FieldModifier="internal" GroupName="menubarhide" Content="Full screen" Tag="fullscreen"
+                                 Style="{StaticResource SegmentStyle}" />
+                    <RadioButton x:Name="MenuBarHideAlways" x:FieldModifier="internal" GroupName="menubarhide" Content="Always hidden" Tag="always"
+                                 Style="{StaticResource SegmentStyle}" />
+                </local:SegmentTrack>
+            </StackPanel>
+            <local:ToggleTile x:Name="MenuBarDodge" x:FieldModifier="internal" Title="Dodge windows" SwitchName="Dodge windows" Flat="True"
+                              Note="Hide the menu bar whenever a window overlaps it; move the pointer to the top edge to bring it back." />
+            <local:ToggleTile x:Name="MenuBarFullscreenHide" x:FieldModifier="internal" Title="Hide for full-screen apps" SwitchName="Hide for full-screen apps"
+                              Flat="True"
+                              Note="A full-screen video or app (F11) has the whole screen; the menu bar steps aside until it leaves full screen. Games always hide it." />
             <StackPanel Style="{StaticResource FlatRowStyle}">
                 <TextBlock Text="Menu bar style" Style="{StaticResource RowTitleStyle}" />
                 <local:SegmentTrack>

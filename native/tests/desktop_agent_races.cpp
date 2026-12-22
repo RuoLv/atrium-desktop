@@ -551,8 +551,10 @@ TEST(DesktopAgentRacesTest, OpenExistingSkipsUntrustedBorrowedIdentity)
 
         borrowed.trustedIdentity = true;
         tray.SetSnapshotForTest({borrowed});
-        EXPECT_TRUE(tray.OpenExisting(borrowed.exe) && traySendCount.load() == 1)
-            << "OpenExisting routes trusted identity to OpenIcon and sends 1 tray-send RPC";
+        ASSERT_TRUE(tray.OpenExisting(borrowed.exe));
+        ASSERT_TRUE(WaitUntil([&] { return traySendCount.load() > 0; }));
+        tray.SetDesktopAgent(nullptr);
+        EXPECT_EQ(traySendCount.load(), 1) << "OpenExisting routes trusted identity to OpenIcon and sends 1 tray-send RPC";
 
         SetEvent(stop.get());
         client.Shutdown();

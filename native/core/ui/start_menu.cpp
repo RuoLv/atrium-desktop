@@ -31,6 +31,10 @@ struct LoadedAccount {
     IconImage avatar;
 };
 
+struct ProbedPaths {
+    std::vector<std::pair<std::wstring, bool>> results;
+};
+
 LoadedAccount ReadAccountDetails()
 {
     LoadedAccount out;
@@ -191,6 +195,74 @@ void StartMenu::TakeAccountResult(LPARAM l)
         surface_.Invalidate();
 }
 
+void StartMenu::QueueCustomPathProbe()
+{
+    if (customTilePaths_.empty())
+        return;
+    const HWND hwnd = surface_.Hwnd();
+    if (!hwnd)
+        return;
+    if (pathProbeInFlight_) {
+        pathProbePending_ = true;
+        return;
+    }
+    struct Job {
+        HWND target = nullptr;
+        std::vector<std::wstring> paths;
+    };
+    auto job = std::make_unique<Job>(Job{hwnd, customTilePaths_});
+    pathProbeInFlight_ = true;
+    pathProbePending_ = false;
+    auto cb = [](PTP_CALLBACK_INSTANCE, PVOID ctx) {
+        const std::unique_ptr<Job> work(static_cast<Job*>(ctx));
+        if (!IsWindow(work->target))
+            return;
+        auto probed = std::make_unique<ProbedPaths>();
+        probed->results.reserve(work->paths.size());
+        for (const std::wstring& path : work->paths)
+            probed->results.emplace_back(path, GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES);
+        if (IsWindow(work->target))
+            PostOwned(work->target, WM_START_PATHS, 0, std::move(probed));
+    };
+    if (TrySubmitThreadpoolCallback(cb, job.get(), nullptr)) {
+        [[maybe_unused]] Job* raw = job.release();
+    } else {
+        pathProbeInFlight_ = false;
+    }
+}
+
+void StartMenu::TakeCustomPathsResult(LPARAM l)
+{
+    auto probed = TakePosted<ProbedPaths>(l);
+    pathProbeInFlight_ = false;
+    bool changed = false;
+    if (probed) {
+        for (const auto& [path, exists] : probed->results) {
+            const auto [it, inserted] = customPathExists_.emplace(path, exists);
+            if (inserted) {
+                if (!exists)
+                    changed = true;
+            } else if (it->second != exists) {
+                it->second = exists;
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        if (drag_.on) {
+            stale_ = true;
+        } else {
+            Rebuild();
+            if (surface_.Visible())
+                surface_.Invalidate();
+        }
+    }
+    if (pathProbePending_) {
+        pathProbePending_ = false;
+        QueueCustomPathProbe();
+    }
+}
+
 void StartMenu::QueueLocation(const CatalogApp& app)
 {
     auto job = std::make_unique<CatalogApp>(app);
@@ -205,6 +277,18 @@ void StartMenu::QueueLocation(const CatalogApp& app)
         }
         if (SUCCEEDED(com))
             CoUninitialize();
+    };
+    if (TrySubmitThreadpoolCallback(cb, job.get(), nullptr)) {
+        [[maybe_unused]] CatalogApp* raw = job.release();
+    }
+}
+
+void StartMenu::QueueAdminLaunch(const CatalogApp& app)
+{
+    auto job = std::make_unique<CatalogApp>(app);
+    auto cb = [](PTP_CALLBACK_INSTANCE, PVOID ctx) {
+        const std::unique_ptr<CatalogApp> target(static_cast<CatalogApp*>(ctx));
+        AppCatalog::LaunchAsAdmin(*target);
     };
     if (TrySubmitThreadpoolCallback(cb, job.get(), nullptr)) {
         [[maybe_unused]] CatalogApp* raw = job.release();
@@ -232,7 +316,7 @@ void StartMenu::Open(RECT bar, RECT logo, HWND previous)
     pressed_.clear();
     powerOpen_ = false;
     powerGrow_ = powerV_ = 0;
-    power_ = {{Icon::Moon, Tr(L"Sleep"), PowerAction::Sleep}};
+    power_ = {{Icon::Zzz, Tr(L"Sleep"), PowerAction::Sleep}};
     if (const HibernateMenuOption hiber = DescribeHibernateMenu(QueryHibernateCapability()); hiber.visible)
         power_.push_back({Icon::Clock, hiber.label, PowerAction::Hibernate});
     power_.push_back({Icon::RotateClockwise, Tr(L"Restart"), PowerAction::Restart});
@@ -249,7 +333,7 @@ void StartMenu::Open(RECT bar, RECT logo, HWND previous)
     pins_ = catalog_.StartPins();
     pinGroups_ = catalog_.StartPinGroups();
     stale_ = false;
-    Rebuild();
+    Rebuild(true);
     ApplyPendingSyncIfReady();
     catalog_.Refresh(); // new installs and pins since last time; the menu updates when ready
     if (onStatusRequest)
@@ -334,12 +418,17 @@ void StartMenu::ApplyPendingSyncIfReady()
     apps_ = catalog_.StartApps();
     pins_ = catalog_.StartPins();
     pinGroups_ = catalog_.StartPinGroups();
-    Rebuild();
+    Rebuild(true);
     SyncFromWindows(sync.pins, sync.folders, false);
 }
 
 void StartMenu::Refresh(bool listChanged)
 {
+    if (const uint64_t generation = catalog_.IconGeneration(); generation != iconGeneration_) {
+        iconGeneration_ = generation;
+        surface_.ForgetImages(); // the pack changed: the bitmaps drawn before are stale
+        askedIcons_.clear();     // the catalog dropped the visible set: register it again on the next paint
+    }
     if (!surface_.Visible()) {
         ApplyPendingSyncIfReady();
         return;
@@ -365,7 +454,7 @@ void StartMenu::Refresh(bool listChanged)
                 apps_ = std::move(apps);
                 pins_ = std::move(pins);
                 pinGroups_ = std::move(pinGroups);
-                Rebuild();
+                Rebuild(true);
             }
         }
     }
@@ -676,6 +765,10 @@ bool StartMenu::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
         return true;
     case WM_START_ACCOUNT:
         TakeAccountResult(l);
+        result = 0;
+        return true;
+    case WM_START_PATHS:
+        TakeCustomPathsResult(l);
         result = 0;
         return true;
     case WM_ACTIVATE:

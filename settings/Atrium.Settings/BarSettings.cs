@@ -5,18 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace Atrium.Settings;
 
-// One pinned app of the bar. Either Path (.lnk / .exe) or Aumid identifies it.
-internal sealed record PinnedApp(string Name, string Path, string Args, string Aumid, bool? MultipleWindows = null)
-{
-    public bool AllowsMultipleWindows(string? resolvedPath = null)
-    {
-        if (MultipleWindows is bool multiple) return multiple;
-        string exe = System.IO.Path.GetFileNameWithoutExtension(resolvedPath ?? Path).ToLowerInvariant();
-        return exe is "explorer" or "chrome" or "msedge" or "firefox" or "brave" or "opera" or "vivaldi" or "chromium" ||
-               Aumid.Equals("Microsoft.Windows.Explorer", StringComparison.OrdinalIgnoreCase);
-    }
-}
-
+// One pinned app of the bar lives in PinnedApp.cs.
 // What a piece of glass belongs to; MaterialSurface in native/core/settings.h. Each but Global may
 // have a material of its own; without one it takes the global material, as the other popups do.
 internal enum MaterialSurface { Global, Taskbar, Start, Launchpad, Spotlight, Widgets }
@@ -75,6 +64,7 @@ internal sealed partial class BarSettings
     public bool ShowNotifications { get; set; } = true;
     public bool ShowDesktop { get; set; }              // the Show Desktop slot at the bar's right end
     public bool ShowRunning { get; set; } = true;
+    public bool BarCombine { get; set; } = true;       // an app's windows share its icon; off: each window has one (#503)
     public bool Launchpad { get; set; } = true;
     public bool ShowLaunchpad { get; set; } = true;
     public bool LaunchpadOnTaskbar => Launchpad && ShowLaunchpad;
@@ -84,8 +74,20 @@ internal sealed partial class BarSettings
     public bool LaunchpadHideLabels { get; set; }      // hide app/folder names under Launchpad tiles
     public bool Spotlight { get; set; } = true;            // Spotlight: apps, settings, files and folders
     public bool ShowSpotlight { get; set; } = true;
+    public bool SpotlightWsl { get; set; } = true;
     public bool SpotlightOnTaskbar => Spotlight && ShowSpotlight;
     public string SpotlightShortcut { get; set; } = "alt+space"; // alt+space | ctrl+space | off
+    public bool Sidebar { get; set; }
+    public bool SidebarOnLeft { get; set; }
+    public bool SidebarClipboard { get; set; } = true;
+    public bool SidebarRecent { get; set; } = true;
+    public bool SidebarShelf { get; set; } = true;
+    public string SidebarShortcut { get; set; } = "ctrl+alt+v"; // ctrl+alt+v | alt+v | off
+    public string SidebarClipboardSource { get; set; } = "system"; // system | atrium
+    public string SidebarClipboardLimit { get; set; } = "200"; // 100 | 200 | 500 | 1000
+    public bool SidebarClipboardPaused { get; set; }
+    public string SidebarRecentLimit { get; set; } = "100"; // 50 | 100 | 200
+    public string IconPack { get; set; } = ""; // a folder under Icons, or "" for Windows icons
     public bool ShowNowPlaying { get; set; } = true;
     public bool NowPlayingShowPaused { get; set; } = true;
     public string NowPlayingMotion { get; set; } = "normal"; // off | subtle | normal | vivid
@@ -107,6 +109,9 @@ internal sealed partial class BarSettings
     public string BarEdge { get; set; } = "bottom"; // bottom | top | left | right
     public string StatusStyle { get; set; } = "ring"; // ring | icons (network, volume, battery as on the Windows taskbar)
     public bool MenuBar { get; set; }                        // the menu bar at the top of the main display
+    public string MenuBarAutoHide { get; set; } = "never"; // never | fullscreen | always (as the taskbar's AutoHide)
+    public bool MenuBarDodge { get; set; }                   // also hide whenever a window overlaps the bar (never / fullscreen)
+    public bool MenuBarFullscreenHide { get; set; } = true;  // never mode: a full-screen app steps it aside; games always do
     public bool MenuBarMonochrome { get; set; } = true;
     public string MenuBarStyle { get; set; } = "light";      // light | dark | transparent | system (Windows' light or dark)
     // The menu bar's entries, in this order; kMenuBarItems in native/core/settings.h. The fixed ones are always on it; optional monitors default off.
@@ -126,9 +131,10 @@ internal sealed partial class BarSettings
     public string QuotaUrl { get; set; } = "";
     public string QuotaToken { get; set; } = "";
     public string QuotaUser { get; set; } = "";
-    // The control centre's optional modules; kControlModules in native/core/control_rows.h. The switches, then the actions.
+    public bool MenuBarAppsRunningOnly { get; set; } // on: a kept app only while it has a live tray icon; off: always shown as a shortcut
+    // The control centre's optional modules; kControlModules in native/core/control_rows.h. The switches, VPN (its own page), then the actions.
     public static readonly string[] ControlModuleIds =
-        ["stage", "energysaver", "darkmode", "hotspot", "dnd", "airplane", "hideicons", "screenshot", "record", "calculator", "settings"];
+        ["stage", "energysaver", "darkmode", "hotspot", "dnd", "airplane", "hideicons", "vpn", "screenshot", "record", "calculator", "settings"];
     public static readonly string[] ControlActionIds = ["screenshot", "record", "calculator", "settings"];
     // The modules in rows (ControlRows.cs): "layout:id,id,…".
     public List<string> ControlRows { get; set; } = ["wide:stage"];
@@ -303,10 +309,15 @@ internal sealed partial class BarSettings
         StartStatus == o.StartStatus && StartCentered == o.StartCentered && StartWithBar == o.StartWithBar &&
         StartHideLabels == o.StartHideLabels && StartSize == o.StartSize && StartIcon == o.StartIcon &&
         ShowStatus == o.ShowStatus && ShowNotifications == o.ShowNotifications && ShowDesktop == o.ShowDesktop &&
-        ShowRunning == o.ShowRunning && Launchpad == o.Launchpad && ShowLaunchpad == o.ShowLaunchpad &&
+        ShowRunning == o.ShowRunning && BarCombine == o.BarCombine && Launchpad == o.Launchpad && ShowLaunchpad == o.ShowLaunchpad &&
         LaunchpadMaterial == o.LaunchpadMaterial && LaunchpadLayout == o.LaunchpadLayout &&
         LaunchpadShortcut == o.LaunchpadShortcut && LaunchpadHideLabels == o.LaunchpadHideLabels &&
-        Spotlight == o.Spotlight && ShowSpotlight == o.ShowSpotlight && SpotlightShortcut == o.SpotlightShortcut &&
+        Spotlight == o.Spotlight && ShowSpotlight == o.ShowSpotlight && SpotlightWsl == o.SpotlightWsl && SpotlightShortcut == o.SpotlightShortcut &&
+        Sidebar == o.Sidebar && SidebarOnLeft == o.SidebarOnLeft && SidebarClipboard == o.SidebarClipboard &&
+        SidebarRecent == o.SidebarRecent && SidebarShelf == o.SidebarShelf && SidebarShortcut == o.SidebarShortcut &&
+        SidebarClipboardSource == o.SidebarClipboardSource && SidebarClipboardLimit == o.SidebarClipboardLimit &&
+        SidebarClipboardPaused == o.SidebarClipboardPaused && SidebarRecentLimit == o.SidebarRecentLimit &&
+        IconPack == o.IconPack &&
         ShowNowPlaying == o.ShowNowPlaying &&
         NowPlayingShowPaused == o.NowPlayingShowPaused && NowPlayingMotion == o.NowPlayingMotion && NowPlayingRhythm == o.NowPlayingRhythm &&
         NowPlayingAppMode == o.NowPlayingAppMode && NowPlayingApps.SequenceEqual(o.NowPlayingApps, StringComparer.OrdinalIgnoreCase) &&
@@ -318,8 +329,10 @@ internal sealed partial class BarSettings
         BarDodge == o.BarDodge && BarReserve == o.BarReserve && BarFullscreenHide == o.BarFullscreenHide &&
         DesktopIconsAvoid == o.DesktopIconsAvoid &&
         BarEdge == o.BarEdge && StatusStyle == o.StatusStyle && MenuBar == o.MenuBar && MenuBarStyle == o.MenuBarStyle &&
+        MenuBarAutoHide == o.MenuBarAutoHide && MenuBarDodge == o.MenuBarDodge && MenuBarFullscreenHide == o.MenuBarFullscreenHide &&
         MenuBarMonochrome == o.MenuBarMonochrome && MenuBarItems.SequenceEqual(o.MenuBarItems) && MenuBarApps.SequenceEqual(o.MenuBarApps) &&
         QuotaUrl == o.QuotaUrl && QuotaToken == o.QuotaToken && QuotaUser == o.QuotaUser &&
+        MenuBarAppsRunningOnly == o.MenuBarAppsRunningOnly &&
         ControlRows.SequenceEqual(o.ControlRows) && ControlButtonSize == o.ControlButtonSize && NotifyTimeout == o.NotifyTimeout &&
         NotifyAlways == o.NotifyAlways &&
         NotifyHideBody == o.NotifyHideBody && NotifyShowIcon == o.NotifyShowIcon && NotifyFullscreen == o.NotifyFullscreen &&

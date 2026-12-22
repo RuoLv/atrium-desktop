@@ -13,6 +13,7 @@
 #include <cmath>
 #include <functional>
 #include <unordered_map>
+#include <utility>
 
 namespace wgc = winrt::Windows::Graphics::Capture;
 namespace wgd = winrt::Windows::Graphics::DirectX;
@@ -87,13 +88,12 @@ bool ExtractDesktopFrame(wgc::Direct3D11CaptureFramePool& pool, const wgd::Direc
             latest.Close();
             return false;
         }
-        if (cs.Width != size.Width || cs.Height != size.Height) {
+        outTex = cs.Width == size.Width && cs.Height == size.Height ? CaptureFrameTexture(latest, cs) : nullptr;
+        if (!outTex) {
+            // A static desktop may not change again. Return the old buffer and request a fresh frame.
+            std::exchange(latest, nullptr).Close();
             pool.Recreate(device, wgd::DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, cs);
-            size = cs; // the desktop changed size: later frames come at the new one
-        }
-        auto access = latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
-        if (FAILED(access->GetInterface(IID_PPV_ARGS(outTex.put())))) {
-            latest.Close();
+            size = cs;
             return false;
         }
     } catch (const winrt::hresult_error& e) {
@@ -109,8 +109,10 @@ bool ExtractDesktopFrame(wgc::Direct3D11CaptureFramePool& pool, const wgd::Direc
     const RECT whole{r.left, r.top, r.left + size.Width, r.top + size.Height};
     outDirty = whole;
     try {
-        auto regions = latest.DirtyRegions();
-        if (regions.Size() > 0) {
+        // Older Windows versions have no dirty-region interface. Avoid an exception on every video frame.
+        auto frame2 = latest.try_as<wgc::IDirect3D11CaptureFrame2>();
+        auto regions = frame2 ? frame2.DirtyRegions() : nullptr;
+        if (regions && regions.Size() > 0) {
             outDirty = RECT{LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN};
             for (const auto& d : regions)
                 outDirty = RECT{std::min(outDirty.left, LONG(r.left + d.X)), std::min(outDirty.top, LONG(r.top + d.Y)),
@@ -299,6 +301,7 @@ void DesktopBackdrop::UpdateDesktopMode()
         if (ExtractDesktopFrame(pool_, device_, desktop_, size_, origin_, frame, tex, dirty)) {
             Store(tex.get());
             Changed(dirty);
+            tex = nullptr;
             frame.Close();
         }
     }
@@ -375,16 +378,20 @@ void DesktopBackdrop::RunCaptureStart(const std::shared_ptr<Starting>& start, co
     try {
         auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         winrt::check_hresult(interop->CreateForWindow(start->desktop, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(s.item)));
+        start->failedStep = L"Size";
         s.size = s.item.Size();
         if (s.size.Width <= 0 || s.size.Height <= 0) {
             s.error = E_INVALIDARG;
         } else if (!start->stop.load(std::memory_order_acquire)) {
+            start->failedStep = L"FramePool";
             s.pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(device, wgd::DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, s.size);
             s.pool.FrameArrived([start](auto&&, auto&&) {
                 if (!start->stop.load(std::memory_order_acquire) && start->wake)
                     SetEvent(start->wake);
             });
+            start->failedStep = L"CreateCaptureSession";
             s.session = s.pool.CreateCaptureSession(s.item);
+            start->failedStep = L"IsCursorCaptureEnabled";
             s.session.IsCursorCaptureEnabled(false);
             try {
                 s.session.IsBorderRequired(false);
@@ -392,6 +399,7 @@ void DesktopBackdrop::RunCaptureStart(const std::shared_ptr<Starting>& start, co
                 Log(L"render: the desktop capture keeps its border (0x%08X)", static_cast<unsigned>(e.code()));
             }
             if (!start->stop.load(std::memory_order_acquire)) {
+                start->failedStep = L"StartCapture";
                 s.session.StartCapture();
                 s.ok = true;
             }
@@ -483,12 +491,14 @@ bool DesktopBackdrop::StartCapture()
             failedWorker_ = start->desktop;
             failedWorkerUntilMs_ = now + kFailedWorkerBackoffMs;
             if (!isDuplicate)
-                Log(L"render: live-wallpaper WorkerW cannot be captured (0x%08X); falling back to Progman", static_cast<unsigned>(start->error));
+                Log(L"render: live-wallpaper WorkerW cannot be captured (0x%08X at %s); falling back to Progman", static_cast<unsigned>(start->error),
+                    start->failedStep);
         } else {
             consecutiveProgmanFailures_ = std::min(consecutiveProgmanFailures_ + 1, 100);
             retryMs_ = now + ComputeDesktopBackdropRetryDelayMs(consecutiveProgmanFailures_);
             if (!isDuplicate)
-                Log(L"render: the desktop window cannot be captured (0x%08X); widgets use the wallpaper", static_cast<unsigned>(start->error));
+                Log(L"render: the desktop window cannot be captured (0x%08X at %s); widgets use the wallpaper", static_cast<unsigned>(start->error),
+                    start->failedStep);
         }
         return false;
     }
@@ -535,19 +545,17 @@ void DesktopBackdrop::StopCapture()
 
 void DesktopBackdrop::Store(ID3D11Texture2D* frame)
 {
-    D3D11_TEXTURE2D_DESC fd{}, have{};
-    frame->GetDesc(&fd);
-    UINT w = std::min(fd.Width, UINT(size_.Width)), h = std::min(fd.Height, UINT(size_.Height));
+    D3D11_TEXTURE2D_DESC have{};
+    const UINT w = UINT(size_.Width), h = UINT(size_.Height);
     if (texture_)
         texture_->GetDesc(&have);
     if (!texture_ || have.Width != w || have.Height != h) {
         texture_ = nullptr;
-        D3D11_TEXTURE2D_DESC d{w, h, 1, 1, fd.Format, {1, 0}, D3D11_USAGE_DEFAULT, 0, 0, 0};
+        D3D11_TEXTURE2D_DESC d{w, h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, 0, 0, 0};
         if (FAILED(gpu_.device->CreateTexture2D(&d, nullptr, texture_.put())))
             return;
     }
-    D3D11_BOX box{0, 0, 0, w, h, 1};
-    gpu_.context->CopySubresourceRegion(texture_.get(), 0, 0, 0, 0, frame, 0, &box);
+    gpu_.context->CopyResource(texture_.get(), frame);
     ++version_;
 }
 

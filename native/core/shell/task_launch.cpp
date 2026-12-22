@@ -1,5 +1,6 @@
 // Task launch, single-instance fallback, window activation, and file opening helpers.
 #include "shell/task_model.h"
+#include "shell/messengers.h"
 #include "shell/shell_icon.h"
 #include "shell/shell_launch.h"
 #include "shell/task_rules.h"
@@ -87,6 +88,10 @@ bool ShowsAppWindow(const std::wstring& exe)
 
 HWND FindHiddenMainWindowForExe(const std::wstring& exe, DWORD targetPid)
 {
+    // WeChat and QQ keep login and internal windows around. Only the app can
+    // reopen a closed chat through its tray callback, even with the right PID.
+    if (IsMultiInstanceMessenger(exe))
+        return nullptr;
     struct Look {
         const std::wstring* exe;
         DWORD targetPid;
@@ -222,7 +227,7 @@ private:
 
 std::unique_ptr<TaskFallbackRunner> CreateFallbackRunner(HWND ui, UINT restoreMsg) { return std::make_unique<FallbackRunnerImpl>(ui, restoreMsg); }
 
-std::wstring AppsFolderPath(const std::wstring& aumid) { return L"shell:AppsFolder\\" + aumid; }
+std::wstring AppsFolderPath(const std::wstring& aumid) { return ShellParsingName(aumid); }
 
 bool IsPackagedPath(const std::wstring& path) { return Lower(path).find(L"\\windowsapps\\") != std::wstring::npos; }
 
@@ -275,6 +280,8 @@ bool ExecTaskLaunch(const std::wstring& file, const std::wstring& args, const st
     req.workingDirectory = dir;
     if (file.starts_with(L"shell:AppsFolder\\"))
         req.kind = LaunchTargetKind::AppUserModelId;
+    else if (StartsWithCaseInsensitive(file, L"shell:"))
+        req.kind = LaunchTargetKind::Uri;
     else if (IsLink(file))
         req.kind = LaunchTargetKind::Shortcut;
     else
@@ -321,6 +328,9 @@ std::wstring ParentDirOf(const std::wstring& path) { return ParentDirectoryPath(
 
 std::optional<LaunchPlan> BuildPinnedLaunchPlan(const PinnedApp& pin, const std::wstring& relaunchCommand)
 {
+    // The registered shell entry survives replacement of the versioned executable.
+    if (!pin.aumid.empty() && pin.args.empty() && !VersionedAppRoot(pin.path).empty() && GetFileAttributesW(pin.path.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return LaunchPlan{AppsFolderPath(pin.aumid), {}, {}};
     if (!pin.path.empty() && IsPackagedPath(pin.path) && !IsLink(pin.path)) {
         const std::wstring id = !pin.aumid.empty() ? pin.aumid : PackagedAumidForExe(pin.path);
         if (!id.empty())

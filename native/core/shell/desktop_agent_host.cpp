@@ -683,6 +683,7 @@ AgentCommandReply DesktopAgentHostApp::ExecuteStaCommand(const AgentCommandMessa
     case AgentCommandType::TraySend: {
         if (!trayHost_)
             return {.error = L"tray_host_disabled"};
+        trayHost_->Hover(L"", cmd.at);
         AgentCommandReply reply{.ok = true, .sendStatus = trayHost_->Send(cmd.key, cmd.action, cmd.at, cmd.cell)};
         if (reply.sendStatus != HostSendStatus::Sent)
             reply.higherIntegrity =

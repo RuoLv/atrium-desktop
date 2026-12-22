@@ -22,6 +22,7 @@ public:
     MediaSessionWatcher& operator=(const MediaSessionWatcher&) = delete;
 
     void SetFilter(bool showPaused, std::wstring appMode, std::vector<std::wstring> apps);
+    void Reconnect();
     void SetSamplingActive(bool barVisible);
     void SetCardVisible(bool visible);
 

@@ -26,6 +26,14 @@ struct GenieMinimizeTestAccess {
         g.LaunchHardwareFlight(window, hit, to, std::move(cb), isRestore, waitForCover);
     }
     static void Tick(GenieMinimize& g, double nowMs) { g.TickHardwareFlights(nowMs); }
+    static void HoldWithPicture(GenieMinimize& g, HWND window, RECT frame, RECT target, const std::shared_ptr<const WindowPicture>& pic)
+    {
+        WindowSnapshotKey key{};
+        ASSERT_TRUE(QueryWindowSnapshotKey(window, 1, key));
+        ASSERT_TRUE(g.pictureCache_.Put(key, frame, pic));
+        g.front_ = window;
+        g.Hold(window, target);
+    }
 };
 
 } // namespace atrium
@@ -229,16 +237,38 @@ TEST(GenieMinimizeTest, RendererRejectsZeroPictureIdSafely)
     EXPECT_EQ(primeRes.status, GenieRenderer::RenderStatus::Ok);
 }
 
+struct FakeGenieHost : public GenieHost {
+    std::vector<GenieSceneSnapshot> scenes;
+    int clears = 0;
+    void SetGenieOverlay(HWND, uint64_t) override {}
+    void SubmitGenieFlights(GenieSceneSnapshot scene) override { scenes.push_back(std::move(scene)); }
+    void ClearGenieFlights() override { ++clears; }
+};
+
+TEST(GenieMinimizeTest, OwnerActivationBeforeMinimizeKeepsLastIconPosition)
+{
+    const HINSTANCE inst = GetModuleHandleW(nullptr);
+    ScopedHwnd owner{CreateWindowExW(0, L"STATIC", L"Owner", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr)};
+    ASSERT_NE(owner.hwnd, nullptr);
+    FakeGenieHost host;
+    GenieMinimize genie(inst, [](HWND) -> std::optional<RECT> { return std::nullopt; }, [](HWND) { return false; });
+    genie.SetHardwareHost(&host);
+    genie.SetEnabled(true);
+    const RECT target{10, 700, 58, 748};
+    auto picture = std::make_shared<WindowPicture>();
+    picture->ok = true;
+    picture->width = picture->height = 32;
+    picture->image = IconImage::FromBgra(36, 36, std::vector<uint8_t>(36u * 36u * 4u, 0xFF));
+    GenieMinimizeTestAccess::HoldWithPicture(genie, owner.hwnd, {100, 100, 300, 300}, target, picture);
+    genie.Foreground(owner.hwnd);
+    genie.Minimizing(owner.hwnd);
+    ASSERT_FALSE(host.scenes.empty());
+    ASSERT_EQ(host.scenes.back().flights.size(), 1U);
+    EXPECT_TRUE(EqualRect(&host.scenes.back().flights.front().toRect, &target));
+}
+
 TEST(GenieMinimizeTest, TickHardwareFlightsPrunesBeforeReentrantCallback)
 {
-    struct FakeGenieHost : public GenieHost {
-        std::vector<GenieSceneSnapshot> scenes;
-        int clears = 0;
-        void SetGenieOverlay(HWND, uint64_t) override {}
-        void SubmitGenieFlights(GenieSceneSnapshot scene) override { scenes.push_back(std::move(scene)); }
-        void ClearGenieFlights() override { ++clears; }
-    };
-
     const HINSTANCE inst = GetModuleHandleW(nullptr);
     ScopedHwnd winA{CreateWindowExW(0, L"STATIC", L"WinA", WS_POPUP, -30000, -30000, 200, 200, nullptr, nullptr, inst, nullptr)};
     ScopedHwnd winB{CreateWindowExW(0, L"STATIC", L"WinB", WS_POPUP, -30000, -30000, 200, 200, nullptr, nullptr, inst, nullptr)};

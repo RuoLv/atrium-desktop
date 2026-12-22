@@ -364,9 +364,14 @@ int RunClick(const std::wstring& mode, const wchar_t* exePath, const std::wstrin
         if (!chosen) {
             std::wcerr << L"No live icon; no application was launched\n";
         } else {
-            if (mode == L"--visible-click")
-                std::wcout << L"prepared=" << OpenOverflow(model) << L'\n';
-            if (action == L"double")
+            if (mode == L"--visible-click") {
+                const bool prepared = OpenOverflow(model);
+                std::wcout << L"prepared=" << prepared << L'\n';
+                g_completion = -1; // Wait for the actual click, not the overflow's completion.
+            }
+            if (action == L"open")
+                model.OpenIcon(*chosen);
+            else if (action == L"double")
                 model.DoubleClick(*chosen);
             else
                 model.Click(*chosen, action == L"right");
@@ -396,8 +401,8 @@ int wmain(int argc, wchar_t** argv)
     if (argc == 2 && std::wstring(argv[1]) == L"--tree")
         return RunTree(uia.get());
     if (argc != 4 || (std::wstring(argv[1]) != L"--click" && std::wstring(argv[1]) != L"--visible-click") ||
-        (std::wstring(argv[3]) != L"left" && std::wstring(argv[3]) != L"right" && std::wstring(argv[3]) != L"double")) {
-        std::wcerr << L"usage: tray_live_probe [--click FULL_EXE_PATH left|right|double]\n";
+        (std::wstring(argv[3]) != L"left" && std::wstring(argv[3]) != L"right" && std::wstring(argv[3]) != L"double" && std::wstring(argv[3]) != L"open")) {
+        std::wcerr << L"usage: tray_live_probe [--click FULL_EXE_PATH left|right|double|open]\n";
         return 2;
     }
     return RunClick(argv[1], argv[2], argv[3]);

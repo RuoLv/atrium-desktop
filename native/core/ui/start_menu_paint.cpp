@@ -730,7 +730,7 @@ void StartMenu::PaintShelf(Canvas& c, const Theme& t)
         PaintShelfButton(c, t, x, cy, L"volume", volIcon, L"", status_.muted);
     }
     if (showStatus_) {
-        const std::optional<Icon> netIcon = !status_.connected ? std::optional<Icon>(Icon::DeviceDesktopX) :
+        const std::optional<Icon> netIcon = !status_.connected ? std::optional<Icon>(Icon::WorldOff) :
                                             status_.wifi       ? std::nullopt :
                                                                  std::optional<Icon>(Icon::Ethernet);
         PaintShelfButton(c, t, x, cy, L"network", netIcon, L"", !status_.connected);

@@ -93,7 +93,7 @@ public:
 
 private:
     static constexpr UINT_PTR kStatusTimer = 1, kDragTimer = 2, kCaretTimer = 3;
-    static constexpr UINT WM_START_MOUSE_DOWN = WM_APP + 0x60, WM_START_ACCOUNT = WM_APP + 0x61;
+    static constexpr UINT WM_START_MOUSE_DOWN = WM_APP + 0x60, WM_START_ACCOUNT = WM_APP + 0x61, WM_START_PATHS = WM_APP + 0x62;
     static constexpr float kPowerRowH = 44, kPowerPad = 12;
     static constexpr motion::Spring kFolderClose{0.30f, 1.f};
     struct Hit {
@@ -177,7 +177,7 @@ private:
     void HandleReturnKey();
 
     // The tiles, the rows.
-    void Rebuild();
+    void Rebuild(bool probeCustomPaths = false);
     void BuildDefaultTiles();
     void BuildCustomTiles(const std::map<std::wstring, const CatalogApp*>& known);
     void SyncWindowsPins();            // tiles_ from the layout (or the Windows pins) and the catalog
@@ -284,7 +284,10 @@ private:
     void ApplyPendingSyncIfReady();
     void LoadAccount();
     void TakeAccountResult(LPARAM l);
+    void QueueCustomPathProbe();
+    void TakeCustomPathsResult(LPARAM l);
     void QueueLocation(const CatalogApp& app);
+    void QueueAdminLaunch(const CatalogApp& app);
 
     Surface surface_;
     TaskModel& tasks_;
@@ -302,6 +305,7 @@ private:
     std::vector<Tile> tiles_;
     std::vector<Row> results_, list_;
     std::vector<std::pair<std::wstring, int>> visibleIcons_, askedIcons_;
+    uint64_t iconGeneration_ = 0; // the pack generation the drawn icons belong to
     std::wstring query_;
     std::wstring composition_;
     bool searchFocused_ = false;
@@ -367,6 +371,9 @@ private:
     IconImage avatar_;
     bool private_ = false; // ATRIUM_PRIVACY: no account or network names
     bool accountLoading_ = false, accountLoaded_ = false;
+    std::vector<std::wstring> customTilePaths_;
+    std::map<std::wstring, bool> customPathExists_;
+    bool pathProbeInFlight_ = false, pathProbePending_ = false;
 };
 
 } // namespace atrium

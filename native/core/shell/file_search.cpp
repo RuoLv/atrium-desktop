@@ -1,4 +1,5 @@
 #include "shell/file_search.h"
+#include "shell/wsl_snapshot.h"
 
 #include "log.h"
 #include "win32_path.h"
@@ -211,6 +212,7 @@ struct PendingQuery {
     std::wstring text;
     size_t maxResults = 50;
     bool sortNewestFirst = false;
+    std::shared_ptr<const wsl::Snapshot> homes;
 };
 
 } // namespace
@@ -261,6 +263,9 @@ struct FileSearch::Impl {
     std::atomic<uint32_t> nextRequestId{0};
     std::atomic<uint32_t> latestRequestId{0};
     std::optional<PendingQuery> pendingQuery;
+    std::optional<PendingQuery> waitingForWsl;
+    std::shared_ptr<const wsl::Snapshot> wslHomes;
+    ULONGLONG wslReadAt = 0;
     std::vector<std::wstring> pendingOpened;
     uint32_t completedId = 0;
     std::vector<Result> completedResults;
@@ -598,6 +603,28 @@ struct FileSearch::Impl {
         UpdateFallbackStatus();
     }
 
+    // Work only on demand, outside both locks. While the monitor collects names,
+    // the query worker can still deliver the normal Windows results.
+    void RefreshWsl()
+    {
+        std::unique_lock lock(queryMutex);
+        if (!waitingForWsl)
+            return;
+        lock.unlock();
+        auto snapshot = std::make_shared<wsl::Snapshot>(wsl::ReadHomes(stopEvent.handle));
+        lock.lock();
+        if (!waitingForWsl || queryStop)
+            return; // WSL search turned off while reading: the names are dropped
+        wslHomes = std::move(snapshot);
+        wslReadAt = GetTickCount64();
+        if (IsWslQuery(waitingForWsl->text) || !wslHomes->empty()) {
+            waitingForWsl->homes = wslHomes;
+            pendingQuery = std::move(waitingForWsl);
+            queryCv.notify_one();
+        }
+        waitingForWsl.reset();
+    }
+
     void RunMonitorLoop()
     {
         size_t idleStreak = 0;
@@ -639,6 +666,7 @@ struct FileSearch::Impl {
                 UpdateFallbackStatus();
             }
 
+            RefreshWsl();
             if (activeIndexing || monitorResetBackoff.exchange(false, std::memory_order_acq_rel))
                 idleStreak = 0;
 
@@ -654,6 +682,12 @@ struct FileSearch::Impl {
             if (waited == WAIT_OBJECT_0 + 1)
                 idleStreak = 0;
         }
+    }
+
+    bool UseService() const
+    {
+        std::lock_guard lock(statusMutex);
+        return status.source == Source::Service;
     }
 
     void RunQueryLoop()
@@ -674,17 +708,9 @@ struct FileSearch::Impl {
                 }
             }
 
-            if (!openedBatch.empty()) {
-                Source currentSource = Source::None;
-                {
-                    std::lock_guard lock(statusMutex);
-                    currentSource = status.source;
-                }
-                if (currentSource == Source::Service) {
-                    for (const std::wstring& p : openedBatch)
-                        SendOpenedToService(p);
-                }
-            }
+            if (!openedBatch.empty() && UseService())
+                for (const std::wstring& p : openedBatch)
+                    SendOpenedToService(p);
 
             if (!reqOpt.has_value())
                 continue;
@@ -694,20 +720,14 @@ struct FileSearch::Impl {
 
             std::vector<Result> results;
             uint64_t totalMatches = 0;
-            if (!req.text.empty()) {
-                Source currentSource = Source::None;
-                {
-                    std::lock_guard lock(statusMutex);
-                    currentSource = status.source;
-                }
-                if (currentSource == Source::Service) {
-                    if (!QueryService(req, results, totalMatches)) {
-                        QueryFallback(req, results, totalMatches);
-                    }
-                } else {
+            if (!req.text.empty() && !IsWslQuery(req.text)) {
+                if (!UseService() || !QueryService(req, results, totalMatches))
                     QueryFallback(req, results, totalMatches);
-                }
             }
+
+            if (req.homes && req.id == latestRequestId.load(std::memory_order_acquire))
+                wsl::AddResults(*req.homes, req.text, std::clamp<size_t>(req.maxResults, 1, index::kMaxQueryResults), req.sortNewestFirst, results,
+                                totalMatches);
 
             bool deliver = false;
             {
@@ -763,12 +783,14 @@ void FileSearch::Stop()
         std::lock_guard qLock(impl_->queryMutex);
         impl_->queryStop = true;
         impl_->pendingQuery.reset();
+        impl_->waitingForWsl.reset();
         impl_->pendingOpened.clear();
     }
     impl_->queryCv.notify_all();
 
     if (impl_->monitorThread.joinable())
         impl_->monitorThread.join();
+    impl_->wslHomes.reset();
     if (impl_->queryThread.joinable())
         impl_->queryThread.join();
     impl_->StopFallback();
@@ -782,13 +804,26 @@ void FileSearch::Stop()
     impl_->started = false;
 }
 
-uint32_t FileSearch::Query(std::wstring text, size_t maxResults, bool sortNewestFirst)
+uint32_t FileSearch::Query(std::wstring text, size_t maxResults, bool sortNewestFirst, bool includeWsl)
 {
+    constexpr ULONGLONG kWslCacheMs = 30000;
+    const bool onlyWsl = IsWslQuery(text);
+    const bool wantWsl = !text.empty() && includeWsl;
     const uint32_t id = impl_->nextRequestId.fetch_add(1, std::memory_order_acq_rel) + 1;
     impl_->latestRequestId.store(id, std::memory_order_release);
     {
         std::lock_guard lock(impl_->queryMutex);
-        impl_->pendingQuery = PendingQuery{id, std::move(text), maxResults, sortNewestFirst};
+        impl_->waitingForWsl.reset();
+        auto& request = impl_->pendingQuery.emplace(PendingQuery{id, std::move(text), maxResults, sortNewestFirst, {}});
+        if (wantWsl) {
+            if (impl_->wslHomes && GetTickCount64() - impl_->wslReadAt < kWslCacheMs) {
+                request.homes = impl_->wslHomes;
+            } else {
+                impl_->waitingForWsl = request;
+                if (onlyWsl)
+                    impl_->pendingQuery.reset();
+            }
+        }
         impl_->completedTaken = true;
         impl_->completedResults.clear();
         impl_->completedTotalMatches = 0;
@@ -796,6 +831,15 @@ uint32_t FileSearch::Query(std::wstring text, size_t maxResults, bool sortNewest
     impl_->queryCv.notify_one();
     impl_->WakeMonitor();
     return id;
+}
+
+void FileSearch::ForgetWsl()
+{
+    std::lock_guard lock(impl_->queryMutex);
+    impl_->waitingForWsl.reset();
+    impl_->wslHomes.reset();
+    if (auto& pending = impl_->pendingQuery)
+        pending->homes.reset();
 }
 
 bool FileSearch::Take(uint32_t requestId, std::vector<Result>& out, uint64_t* totalMatchesOut)
@@ -812,7 +856,7 @@ bool FileSearch::Take(uint32_t requestId, std::vector<Result>& out, uint64_t* to
 
 void FileSearch::NoteOpened(const std::wstring& path)
 {
-    if (path.empty() || path.size() > atrium::index::kMaxPathChars)
+    if (path.empty() || path.size() > atrium::index::kMaxPathChars || IsWslPath(path))
         return;
     {
         std::lock_guard fLock(impl_->frecencyMutex);

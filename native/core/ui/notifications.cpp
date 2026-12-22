@@ -218,8 +218,8 @@ bool Notifications::MergeOrIgnoreDuplicate(Notice& n)
     // app, become one card with a count.
     for (auto it = notices_.begin(); it != notices_.end(); ++it) {
         const bool sameExternal = n.externalId && notification::HasExternalId(*it, n.externalId) && it->source == n.source;
-        const bool burst = (!it->pid || !n.pid || it->pid == n.pid) && it->source == n.source && FoldCase(it->appId) == FoldCase(n.appId) && it->app == n.app &&
-                           it->title == n.title && n.time - it->time < kMergeMs;
+        const bool burst = !n.toastCreated && !it->toastCreated && (!it->pid || !n.pid || it->pid == n.pid) && it->source == n.source &&
+                           FoldCase(it->appId) == FoldCase(n.appId) && it->app == n.app && it->title == n.title && n.time - it->time < kMergeMs;
         if (sameExternal && it->title == n.title && it->body == n.body) {
             if (!it->popupSuppressed)
                 return false;
@@ -227,9 +227,10 @@ bool Notifications::MergeOrIgnoreDuplicate(Notice& n)
         if (!sameExternal && !burst)
             continue;
         Notice merged = *it;
-        if (sameExternal)
+        if (sameExternal) {
             merged.title = n.title;
-        else
+            merged.toastCreated = n.toastCreated;
+        } else
             merged.count += 1;
         notification::AddExternalId(merged, n.externalId);
         merged.body = n.body, merged.time = n.time, merged.unread = true;
@@ -517,15 +518,32 @@ void Notifications::Sweep()
 void Notifications::Activate(uint64_t id)
 {
     auto it = std::ranges::find_if(notices_, [&](const Notice& n) { return n.id == id; });
-    if (it == notices_.end())
+    if (it == notices_.end() || it->activationPending)
         return;
-    Notice n = *it;
-    const bool ok = onActivate ? onActivate(n) : false;
-    const std::wstring action = std::move(n.action);
-    Log(L"notify: activated %llu action '%s' %s", n.id, action.c_str(), ok ? L"ok" : L"failed");
+    it->activationPending = true;
+    const bool pending = it->toastCreated && tryToast && tryToast(*it);
     HidePopup(L"activated");
-    if (center_.surface->Visible()) {
+    if (center_.surface->Visible())
         CloseCenter();
+    if (!pending)
+        FinishActivation(id, false);
+}
+
+void Notifications::FinishActivation(uint64_t id, bool activated)
+{
+    const auto it = std::ranges::find_if(notices_, [&](const Notice& n) { return n.id == id; });
+    if (it == notices_.end() || !it->activationPending)
+        return;
+    it->activationPending = false;
+    if (activated) {
+        Log(L"notify: activated %llu action 'native toast' ok", id);
+    } else {
+        Notice n = *it; // The fallback may re-enter the host and mutate the list.
+        const bool ok = onActivate && onActivate(n);
+        const std::wstring action = std::move(n.action);
+        Log(L"notify: activated %llu action '%s' %s", id, action.c_str(), ok ? L"ok" : L"failed");
+        if (!ok)
+            return;
     }
     Remove(id);
     Sweep();

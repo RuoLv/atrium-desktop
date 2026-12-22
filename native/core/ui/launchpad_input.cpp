@@ -9,7 +9,6 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <windowsx.h>
-#include <imm.h>
 #include <winrt/base.h>
 
 #include <algorithm>
@@ -24,50 +23,61 @@ constexpr float kRubber = 0.35f; // past the first or last page, the sheet follo
 
 } // namespace
 
-bool Launchpad::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
+bool Launchpad::MouseMove(POINT pt, LRESULT& result)
 {
-    const POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-    switch (m) {
-    case kOutsideClickMsg:
-        OutsideMouseDown(POINT{GET_X_LPARAM(l), GET_Y_LPARAM(l)});
-        result = 0;
-        return true;
-    case kAddAppMsg:
-        AddCustomAppFromExplorer();
-        result = 0;
-        return true;
-    case WM_TIMER:
-        if (w == kCloseTimer)
-            Finish();
-        else if (w == kCaretTimer && (searchFocused_ || inlineEdit_ != InlineEdit::None))
-            surface_.Invalidate(); // the caret blinks
-        else if (w == kDragTimer)
-            DragTick();
-        return w == kCloseTimer || w == kCaretTimer || w == kDragTimer;
-    case WM_ACTIVATE:
-        if (LOWORD(w) == WA_INACTIVE && !menuOpen_ && !DialogOpen())
-            Close(false);
-        return false;
-    case WM_MOUSEMOVE: {
-        if (!tracking_) {
-            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, surface_.Hwnd(), 0};
-            tracking_ = TrackMouseEvent(&tme) != FALSE;
-        }
-        if (down_) {
-            Drag(pt);
-            return true;
-        }
-        const int h = closing_ ? kGlass : HitAt(pt);
-        const int tile = h >= 0 ? h : -1;
-        if (tile != hover_ || h != hoverHit_) {
-            hover_ = tile;
-            hoverHit_ = h;
-            surface_.Invalidate();
-        }
+    if (editField_.Capturing())
+        return editField_.HandleMessage(WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y), result);
+    if (searchField_.Capturing())
+        return searchField_.HandleMessage(WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y), result);
+    if (!tracking_) {
+        TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, surface_.Hwnd(), 0};
+        tracking_ = TrackMouseEvent(&tme) != FALSE;
+    }
+    if (down_) {
+        Drag(pt);
         return true;
     }
+    if (!closing_ && lifted_ < 0) {
+        if (inlineEdit_ != InlineEdit::None)
+            editField_.HandleMessage(WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y), result);
+        searchField_.HandleMessage(WM_MOUSEMOVE, 0, MAKELPARAM(pt.x, pt.y), result);
+    }
+    if (const int h = closing_ ? kGlass : HitAt(pt); (h >= 0 ? h : -1) != hover_ || h != hoverHit_) {
+        hover_ = h >= 0 ? h : -1;
+        hoverHit_ = h;
+        surface_.Invalidate();
+    }
+    return true;
+}
+
+void Launchpad::MouseDown(WPARAM w, POINT pt, LRESULT& result)
+{
+    if (closing_)
+        return;
+    if (inlineEdit_ != InlineEdit::None) {
+        const int hit = HitAt(pt);
+        const int targetHit = inlineEdit_ == InlineEdit::Folder ? kFolderTitle : inlineEdit_ == InlineEdit::NewCategory ? kCatEditBox : EditCategoryHitId();
+        if (hit == targetHit && editField_.HandleMessage(WM_LBUTTONDOWN, w, MAKELPARAM(pt.x, pt.y), result))
+            return;
+        if (hit != targetHit)
+            FinishInlineEdit(true);
+    }
+    if (searchField_.HandleMessage(WM_LBUTTONDOWN, w, MAKELPARAM(pt.x, pt.y), result))
+        return;
+    searchField_.SetFocused(false);
+    Press(pt);
+    if (!closing_)
+        SetCapture(surface_.Hwnd());
+}
+
+bool Launchpad::PointerMessage(UINT m, WPARAM w, LPARAM l, POINT pt, LRESULT& result)
+{
+    switch (m) {
+    case WM_MOUSEMOVE: return MouseMove(pt, result);
     case WM_MOUSELEAVE:
         tracking_ = false;
+        editField_.HandleMessage(m, w, l, result);
+        searchField_.HandleMessage(m, w, l, result);
         if (hover_ != -1 || hoverHit_ != kGlass) {
             hover_ = -1;
             hoverHit_ = kGlass;
@@ -76,17 +86,27 @@ bool Launchpad::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
             surface_.Invalidate();
         }
         return true;
-    case WM_LBUTTONDOWN:
-        Press(pt);
-        if (!closing_)
-            SetCapture(surface_.Hwnd());
-        return true;
+    case WM_LBUTTONDOWN: MouseDown(w, pt, result); return true;
+    case WM_LBUTTONDBLCLK:
+        if (closing_)
+            return false;
+        if (inlineEdit_ != InlineEdit::None && editField_.HandleMessage(m, w, l, result))
+            return true;
+        return searchField_.HandleMessage(m, w, l, result);
     case WM_LBUTTONUP:
+        if (editField_.Capturing())
+            return editField_.HandleMessage(m, w, l, result);
+        if (searchField_.Capturing())
+            return searchField_.HandleMessage(m, w, l, result);
         Release(pt);
         if (GetCapture() == surface_.Hwnd())
             ReleaseCapture();
         return true;
     case WM_CAPTURECHANGED:
+        if (editField_.Capturing())
+            return editField_.HandleMessage(m, w, l, result);
+        if (searchField_.Capturing())
+            return searchField_.HandleMessage(m, w, l, result);
         if (reinterpret_cast<HWND>(l) != surface_.Hwnd())
             AbortActiveDrag();
         return true;
@@ -107,76 +127,118 @@ bool Launchpad::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
         Wheel(delta);
         return true;
     }
-    case WM_KEYDOWN: return Key(w);
-    case WM_CHAR:
-        Type(wchar_t(w));
-        result = 0;
-        return true;
-    case WM_IME_SETCONTEXT:
-    case WM_IME_STARTCOMPOSITION:
-    case WM_IME_COMPOSITION:
-    case WM_IME_ENDCOMPOSITION: return ImeMessage(m, w, l, result);
     default: return false;
     }
 }
 
-bool Launchpad::ImeMessage(UINT m, WPARAM w, LPARAM l, LRESULT& result)
+bool Launchpad::TextMessage(UINT m, WPARAM w, LPARAM l, LRESULT& result)
 {
+    const bool plainCtrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0 && (GetKeyState(VK_MENU) & 0x8000) == 0;
     switch (m) {
-    case WM_IME_SETCONTEXT: result = DefWindowProcW(surface_.Hwnd(), m, w, l & ~LPARAM(ISC_SHOWUICOMPOSITIONWINDOW)); return true;
-    case WM_IME_STARTCOMPOSITION:
-        searchFocused_ = inlineEdit_ == InlineEdit::None;
-        surface_.Invalidate();
-        PlaceIme();
-        result = 0;
-        return true;
-    case WM_IME_COMPOSITION:
-        if (l & GCS_COMPSTR) {
-            if (HIMC imc = ImmGetContext(surface_.Hwnd())) {
-                const LONG bytes = ImmGetCompositionStringW(imc, GCS_COMPSTR, nullptr, 0);
-                composition_.assign(bytes > 0 ? size_t(bytes) / sizeof(wchar_t) : 0, L'\0');
-                if (bytes > 0) {
-                    const LONG got = ImmGetCompositionStringW(imc, GCS_COMPSTR, composition_.data(), DWORD(bytes));
-                    composition_.resize(got > 0 ? size_t(got) / sizeof(wchar_t) : 0);
-                }
-                ImmReleaseContext(surface_.Hwnd(), imc);
+    case WM_KEYDOWN:
+        if (closing_)
+            return false;
+        if (inlineEdit_ != InlineEdit::None) {
+            if (w == VK_ESCAPE) {
+                FinishInlineEdit(false);
+            } else if (w == VK_RETURN) {
+                FinishInlineEdit(true);
+            } else if (editField_.HandleMessage(m, w, l, result)) {
+                return true;
             }
-            searchFocused_ = inlineEdit_ == InlineEdit::None && (searchFocused_ || !composition_.empty());
-        } else if (l == 0 || (l & GCS_RESULTSTR)) {
-            composition_.clear();
+            result = 0;
+            return true;
         }
-        surface_.Invalidate();
-        PlaceIme();
-        if (l & GCS_RESULTSTR)
-            return false; // DefWindowProcW posts WM_CHAR for the committed text
-        result = 0;
-        return true;
+        if (w == VK_ESCAPE && !searchField_.Empty()) {
+            searchField_.Clear();
+            searchField_.SetFocused(false);
+            result = 0;
+            return true;
+        }
+        if (searchField_.Focused() && searchField_.HandleMessage(m, w, l, result))
+            return true;
+        if (!searchField_.Focused() && w == 'V' && plainCtrl) {
+            searchField_.SetFocused(true);
+            if (searchField_.HandleMessage(m, w, l, result))
+                return true;
+        }
+        return Key(w);
+    case WM_CHAR:
+        if (closing_) {
+            result = 0;
+            return true;
+        }
+        if (inlineEdit_ != InlineEdit::None)
+            return editField_.HandleMessage(m, w, l, result);
+        if (!searchField_.Focused()) {
+            const auto ch = static_cast<wchar_t>(w);
+            if (ch >= 32 && ch != 127 && !plainCtrl) {
+                searchField_.SetFocused(true);
+            } else {
+                result = 0;
+                return true;
+            }
+        }
+        return searchField_.HandleMessage(m, w, l, result);
+    case WM_IME_SETCONTEXT: return searchField_.HandleMessage(m, w, l, result);
+    case WM_IME_STARTCOMPOSITION:
+    case WM_IME_COMPOSITION:
     case WM_IME_ENDCOMPOSITION:
-        composition_.clear();
-        surface_.Invalidate();
-        PlaceIme();
+        if (inlineEdit_ != InlineEdit::None)
+            return editField_.HandleMessage(m, w, l, result);
+        if (m != WM_IME_ENDCOMPOSITION && !searchField_.Focused())
+            searchField_.SetFocused(true);
+        return searchField_.HandleMessage(m, w, l, result);
+    default: return false;
+    }
+}
+
+bool Launchpad::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
+{
+    const POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    switch (m) {
+    case kOutsideClickMsg:
+        OutsideMouseDown(pt);
         result = 0;
         return true;
+    case kAddAppMsg:
+        AddCustomAppFromExplorer();
+        result = 0;
+        return true;
+    case WM_TIMER:
+        if (searchField_.HandleMessage(m, w, l, result) || editField_.HandleMessage(m, w, l, result))
+            return true;
+        if (w == kCloseTimer)
+            Finish();
+        else if (w == kDragTimer)
+            DragTick();
+        return w == kCloseTimer || w == kDragTimer;
+    case WM_ACTIVATE:
+        if (LOWORD(w) == WA_INACTIVE && !menuOpen_ && !DialogOpen())
+            Close(false);
+        return false;
+    case WM_MOUSEMOVE:
+    case WM_MOUSELEAVE:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+    case WM_LBUTTONUP:
+    case WM_CAPTURECHANGED:
+    case WM_CANCELMODE:
+    case WM_RBUTTONUP:
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL: return PointerMessage(m, w, l, pt, result);
+    case WM_KEYDOWN:
+    case WM_CHAR:
+    case WM_IME_SETCONTEXT:
+    case WM_IME_STARTCOMPOSITION:
+    case WM_IME_COMPOSITION:
+    case WM_IME_ENDCOMPOSITION: return TextMessage(m, w, l, result);
     default: return false;
     }
 }
 
 bool Launchpad::Key(WPARAM key)
 {
-    if (closing_)
-        return false;
-    if (inlineEdit_ != InlineEdit::None) {
-        if (key == VK_ESCAPE)
-            FinishInlineEdit(false);
-        else if (key == VK_RETURN)
-            FinishInlineEdit(true);
-        else if (key == VK_BACK && !nameDraft_.empty()) {
-            nameDraft_.pop_back();
-            PlaceIme();
-            surface_.Invalidate();
-        }
-        return true;
-    }
     const int n = int(Shown().size());
     auto move = [&](int dx, int dy) {
         int page = page_;
@@ -185,18 +247,12 @@ bool Launchpad::Key(WPARAM key)
     };
     switch (key) {
     case VK_ESCAPE:
-        if (!query_.empty()) {
-            query_.clear(); // a search goes first, then the folder, then Launchpad
-            composition_.clear();
-            searchFocused_ = false;
-            Filter();
-        } else if (!openFolder_.empty()) {
-            ShowFolder({});
-        } else if (Picking()) {
+        if (!openFolder_.empty())
+            ShowFolder({}); // a search went first, then the folder, then Launchpad
+        else if (Picking())
             FinishPicking(false); // picking apps goes before Launchpad
-        } else {
+        else
             Close(false);
-        }
         break;
     case VK_F2: StartFolderNaming(); return true;
     case VK_LEFT: move(-1, 0); break;
@@ -208,38 +264,10 @@ bool Launchpad::Key(WPARAM key)
     case VK_HOME: SetPage(0); break;
     case VK_END: SetPage(Pages() - 1); break;
     case VK_RETURN: Launch(sel_); break;
-    case VK_BACK:
-        if (query_.empty())
-            return true;
-        query_.pop_back();
-        Filter();
-        break;
     default: return false;
     }
     surface_.Invalidate();
     return true;
-}
-
-// Typing goes to the active inline editor (folder or category name), otherwise to the search.
-void Launchpad::Type(wchar_t ch)
-{
-    if (closing_ || ch < 32 || ch == 127)
-        return;
-    if (inlineEdit_ != InlineEdit::None) {
-        if (nameDraft_.size() < 40) {
-            nameDraft_ += ch;
-            PlaceIme();
-            surface_.Invalidate();
-        }
-        return;
-    }
-    if (query_.size() >= 64)
-        return;
-    searchFocused_ = true;
-    query_ += ch;
-    Filter();
-    surface_.Invalidate();
-    PlaceIme();
 }
 
 void Launchpad::AbortActiveDrag()
@@ -266,14 +294,6 @@ void Launchpad::Press(POINT pt)
     dragMs_ = ClockMs();
     lastDragX_ = float(pt.x) / surface_.Scale();
     pressed_ = HitAt(pt);
-    if (inlineEdit_ != InlineEdit::None) {
-        const bool insideEdit = (inlineEdit_ == InlineEdit::Folder && pressed_ == kFolderTitle) ||
-                                (inlineEdit_ == InlineEdit::NewCategory && pressed_ == kCatEditBox) ||
-                                (inlineEdit_ == InlineEdit::RenameCategory && pressed_ == EditCategoryHitId());
-        if (!insideEdit)
-            FinishInlineEdit(true);
-    }
-    searchFocused_ = inlineEdit_ == InlineEdit::None && (pressed_ == kSearch || pressed_ == kSearchClear);
     surface_.Invalidate();
 }
 
@@ -342,11 +362,7 @@ void Launchpad::Release(POINT pt)
     const int at = HitAt(pt);
     if (was >= 0 && at == was)
         Launch(was);
-    else if (was == kSearchClear && at == kSearchClear) {
-        query_.clear();
-        composition_.clear();
-        Filter();
-    } else if (was == kFolderTitle && at == kFolderTitle && IsCustomFolder(openFolder_))
+    else if (was == kFolderTitle && at == kFolderTitle && IsCustomFolder(openFolder_))
         StartFolderNaming();
     else if (was == kCatAdd && at == kCatAdd)
         StartCategoryEdit(InlineEdit::NewCategory, {});
@@ -365,7 +381,7 @@ void Launchpad::Release(POINT pt)
             ShowCategory(layout_.categories[size_t(pillIdx - 1)].id);
     } else if (was <= -2 && was > kCatAdd && at == was)
         SetPage(-2 - was);
-    else if (was == kGlass && at == kGlass && !openFolder_.empty() && query_.empty())
+    else if (was == kGlass && at == kGlass && !openFolder_.empty() && Query().empty())
         ShowFolder({}); // the empty glass around a folder's apps closes the folder
     else if (was == kGlass && at == kGlass && full_)
         Close(false); // all of the screen: its empty glass is the outside
@@ -474,7 +490,7 @@ void Launchpad::AppMenu(POINT pt)
     const int at = closing_ || down_ || lifted_ >= 0 ? kGlass : HitAt(pt);
     const POINT screen = surface_.ContentToScreen(pt);
     if (at <= kCatBase && at > kCatEditBox) {
-        if (!closing_ && !down_ && lifted_ < 0 && query_.empty() && openFolder_.empty()) {
+        if (!closing_ && !down_ && lifted_ < 0 && Query().empty() && openFolder_.empty()) {
             const int pillIdx = kCatBase - at;
             if (pillIdx == 0)
                 OpenCategoryMenu(-1, screen);
@@ -484,7 +500,7 @@ void Launchpad::AppMenu(POINT pt)
         return;
     }
     if (at == kGlass) {
-        if (!closing_ && !down_ && lifted_ < 0 && query_.empty() && openFolder_.empty())
+        if (!closing_ && !down_ && lifted_ < 0 && Query().empty() && openFolder_.empty())
             OpenBackgroundMenu(screen);
         return;
     }
@@ -608,30 +624,6 @@ void Launchpad::Launch(int index)
     AppCatalog::Launch(app);
 }
 
-// The IME's composition window under the search field's text.
-void Launchpad::PlaceIme()
-{
-    const HWND hwnd = surface_.Hwnd();
-    if (HIMC imc = ImmGetContext(hwnd)) {
-        RECT win{};
-        GetWindowRect(hwnd, &win);
-        const RECT content = surface_.Rect();
-        const bool editing = inlineEdit_ != InlineEdit::None;
-        const D2D1_RECT_F field = inlineEdit_ == InlineEdit::Folder ? folderTitleRect_ : editing ? catEditRect_ : SearchRect();
-        const float s = surface_.Scale();
-        const float x = editing ? (field.left + field.right) * 0.5f : caretX_ > 0 ? caretX_ : field.left + 36;
-        const float y = field.bottom + 4;
-        const POINT pos{content.left - win.left + LONG(x * s), content.top - win.top + LONG(y * s)};
-        COMPOSITIONFORM cf{};
-        cf.dwStyle = CFS_POINT;
-        cf.ptCurrentPos = pos;
-        ImmSetCompositionWindow(imc, &cf);
-        CANDIDATEFORM cand{0, CFS_CANDIDATEPOS, pos, {}};
-        ImmSetCandidateWindow(imc, &cand);
-        ImmReleaseContext(hwnd, imc);
-    }
-}
-
 void Launchpad::PostAddCustomAppDialog()
 {
     if (surface_.Hwnd())
@@ -752,10 +744,10 @@ void Launchpad::CommitCustomApps(const std::vector<std::wstring>& selectedPaths)
         Split();
         if (!openFolder_.empty() && (!FolderApps(openFolder_) || FolderApps(openFolder_)->empty()))
             openFolder_.clear();
-        if (!query_.empty())
+        if (!Query().empty())
             Filter();
     }
-    if (!lastAddedId.empty() && query_.empty() && openFolder_.empty()) {
+    if (!lastAddedId.empty() && Query().empty() && openFolder_.empty()) {
         const auto it = std::ranges::find_if(tiles_, [&](const CatalogApp& a) { return SameLaunchpadId(a.id, lastAddedId); });
         if (it != tiles_.end())
             page_ = std::clamp(int(it - tiles_.begin()) / std::max(1, grid_.perPage), 0, Pages() - 1);

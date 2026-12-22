@@ -13,6 +13,27 @@ namespace {
 
 constexpr double kFadeMs = 180;
 
+bool PeekBounds(HWND window, MONITORINFO& mi, RECT& win, RECT& frame)
+{
+    if (!IsWindow(window))
+        return false;
+    if (IsIconic(window)) {
+        // The live bounds are at the minimized sentinel. Use the restore position without activating the app.
+        WINDOWPLACEMENT wp{sizeof(wp)};
+        if (!GetWindowPlacement(window, &wp) || !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi))
+            return false;
+        frame = wp.rcNormalPosition;
+        if (wp.flags & WPF_RESTORETOMAXIMIZED)
+            frame = mi.rcWork;
+        else if (!(GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW))
+            OffsetRect(&frame, mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
+        win = frame; // DWM supplies the whole saved thumbnail, with no reliable live border measurements.
+        return !IsRectEmpty(&frame);
+    }
+    return GetWindowRect(window, &win) && !IsRectEmpty(&win) && SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame))) &&
+           GetMonitorInfoW(MonitorFromRect(&frame, MONITOR_DEFAULTTONEAREST), &mi);
+}
+
 bool AppsLight()
 {
     DWORD v = 1, size = sizeof(v);
@@ -37,9 +58,7 @@ void WindowPeek::Show(HWND window)
         return;
     RECT win{}, frame{};
     MONITORINFO mi{sizeof(mi)};
-    if (!IsWindow(window) || IsIconic(window) || !GetWindowRect(window, &win) || win.right <= win.left || win.bottom <= win.top ||
-        FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame))) ||
-        !GetMonitorInfoW(MonitorFromRect(&frame, MONITOR_DEFAULTTONEAREST), &mi)) {
+    if (!PeekBounds(window, mi, win, frame)) {
         Hide();
         return;
     }

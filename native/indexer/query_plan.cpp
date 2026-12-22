@@ -125,7 +125,7 @@ void ParseExtTerm(std::wstring_view body, bool negated, ParsedQuery& out)
     term.isExt = true;
     size_t start = 0;
     while (start <= body.size()) {
-        const size_t sep = body.find(L';', start);
+        const size_t sep = body.find_first_of(L";,", start);
         std::wstring_view part = (sep == std::wstring_view::npos) ? body.substr(start) : body.substr(start, sep - start);
         while (!part.empty() && part.front() == L'.')
             part.remove_prefix(1);

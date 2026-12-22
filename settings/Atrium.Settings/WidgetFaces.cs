@@ -55,7 +55,7 @@ internal static partial class WidgetFaces
                 White(Design.InkText.Light), White(Design.InkText.Light), White(Design.InkText.Light), White(Design.InkText.Light),
                 PanelInk.WithAlpha(Design.SurfacePage.Dark, 0.92), Color.FromArgb(82, 0, 0, 0), Ink.Mono);
 
-        // Color on a white face: dark ink, macOS's light-mode accents (DESIGN.md §16), no halo.
+        // Color on a white face: dark ink, macOS's light-mode accents (DESIGN.md §18), no halo.
         public static Pal Paper()
         {
             static Color A(double a) => PanelInk.WithAlpha(Design.SurfaceInk.Light, a);

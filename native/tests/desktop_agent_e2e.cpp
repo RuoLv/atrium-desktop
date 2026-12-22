@@ -460,7 +460,11 @@ TEST(DesktopAgentE2eTest, WaitOverlappedTimeoutWithCompletedWrite)
         icon.hostKey = L"test:timeout";
         icon.tip = L"AtriumTestNoExplorerFallback";
         const DWORD beforeSynth = TrayModel::LastSyntheticInput();
+        const ULONGLONG start = GetTickCount64();
         model.Click(icon, false, RECT{0, 0, 20, 20});
+        EXPECT_LT(GetTickCount64() - start, 1000ULL) << "The UI must not wait for the 1500 ms pipe timeout";
+        ASSERT_TRUE(WaitUntil([&] { return sendObserved.load() > 0; }));
+        model.SetDesktopAgent(nullptr);
         EXPECT_TRUE(sendObserved.load() == 1 && TrayModel::LastSyntheticInput() == beforeSynth)
             << "TraySend reply timeout returns Unknown and skips Explorer fallback";
         SetEvent(stopSlow.get());

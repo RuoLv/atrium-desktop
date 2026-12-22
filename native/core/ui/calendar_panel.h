@@ -70,6 +70,7 @@ private:
     std::wstring HitAt(POINT pt) const;
     void Activate(const std::wstring& id);
     void ShowMonth(int y, int m, int direction);
+    void ScheduleTickTimer();
     void Place();
     D2D1_SIZE_F Size() const;
     Surface surface_;

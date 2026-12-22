@@ -9,6 +9,7 @@ internal enum NativeFileDialogPreset
     Program,
     Files,
     Folder,
+    IconPack,
 }
 
 [Flags]
@@ -51,6 +52,9 @@ internal static class NativeFileDialog
             | NativeFileDialogOptions.ForceFileSystem
             | NativeFileDialogOptions.PathMustExist
             | NativeFileDialogOptions.NoChangeDir,
+        NativeFileDialogPreset.IconPack => NativeFileDialogOptions.ForceFileSystem
+            | NativeFileDialogOptions.FileMustExist
+            | NativeFileDialogOptions.NoChangeDir,
         _ => throw new ArgumentOutOfRangeException(nameof(preset), preset, null),
     };
 
@@ -59,6 +63,7 @@ internal static class NativeFileDialog
         NativeFileDialogPreset.Program => [(string.IsNullOrWhiteSpace(filterLabel) ? "Apps" : filterLabel, "*.exe;*.lnk")],
         NativeFileDialogPreset.Files => [(string.IsNullOrWhiteSpace(filterLabel) ? "Files" : filterLabel, "*.*")],
         NativeFileDialogPreset.Folder => [],
+        NativeFileDialogPreset.IconPack => [(string.IsNullOrWhiteSpace(filterLabel) ? "Icon packs" : filterLabel, "*.zip;*.atriumicon")],
         _ => throw new ArgumentOutOfRangeException(nameof(preset), preset, null),
     };
 
@@ -72,6 +77,13 @@ internal static class NativeFileDialog
     [SupportedOSPlatform("windows")]
     internal static string[] PickFiles(IntPtr ownerHwnd, string? filterLabel = null, Action<Exception>? onError = null) =>
         ShowDialog(ownerHwnd, NativeFileDialogPreset.Files, filterLabel, onError);
+
+    [SupportedOSPlatform("windows")]
+    internal static string? PickFile(IntPtr ownerHwnd, NativeFileDialogPreset preset, string? filterLabel = null, Action<Exception>? onError = null)
+    {
+        string[] paths = ShowDialog(ownerHwnd, preset, filterLabel, onError);
+        return paths.Length > 0 ? paths[0] : null;
+    }
 
     [SupportedOSPlatform("windows")]
     internal static string? PickFolder(IntPtr ownerHwnd, Action<Exception>? onError = null)

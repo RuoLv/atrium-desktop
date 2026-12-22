@@ -5,8 +5,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢建议！中文或英文都可以。提交前可以先搜一下已有的 issue，相同的建议在同一处补充就好。如果是某个功能不正常，请用“问题反馈”模板。
-        Thanks for the idea! Chinese or English are both fine. Please search existing issues first and add to one if it is the same idea. If something is broken, use the bug report template instead.
+        感谢建议！提交前请先看一眼 [常见问题与自查清单（docs/FAQ.md）](https://github.com/wynter-yaxley/atrium-desktop/blob/main/docs/FAQ.md)（包含不注入 DLL 的技术路线说明），并搜一下已有的 issue，相同的建议在同一处补充就好。如果是某个功能不正常，请用“问题反馈”模板。
+        Thanks for the idea! Please check [docs/FAQ_EN.md](https://github.com/wynter-yaxley/atrium-desktop/blob/main/docs/FAQ_EN.md) (including the non-DLL-injection design policy) and search existing issues first. If something is broken, use the bug report template instead.
+  - type: checkboxes
+    id: faq_checked
+    attributes:
+      label: 自查确认 / Self-check
+      options:
+        - label: 我已阅读 [常见问题与自查清单（docs/FAQ.md）](https://github.com/wynter-yaxley/atrium-desktop/blob/main/docs/FAQ.md) 并搜索过已有 issue / I have checked [docs/FAQ_EN.md](https://github.com/wynter-yaxley/atrium-desktop/blob/main/docs/FAQ_EN.md) and searched existing issues.
+          required: true
   - type: textarea
     id: idea
     attributes:

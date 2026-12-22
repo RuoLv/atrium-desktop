@@ -173,6 +173,22 @@ def flat(op):
     return [str(op[0])] + [num(v) for v in op[1:]]
 
 
+def meanings(doc, title):
+    """The icon library's tables of meanings, in its groups: [(group, [(stem, meaning)])]."""
+    text = open(os.path.join(ROOT, 'docs', doc), encoding='utf-8').read()
+    section = text.split(f'\n## {title}\n', 1)[1].split('\n## ', 1)[0]
+    groups = []
+    for block in section.split('\n### ')[1:]:
+        name, _, body = block.partition('\n')
+        rows = [re.match(r'\| (`[^|]+) \| ([^|]+) \|$', line) for line in body.splitlines()]
+        groups.append((name.strip(), [(stem, m.group(2).strip()) for m in rows if m for stem in re.findall(r'`([a-z0-9-]+)`', m.group(1))]))
+    return groups
+
+
+def cs_string(v):
+    return '"' + v.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
 def main():
     icons = [(pascal(f[:-4]), *load(os.path.join(SOURCE, f))) for f in sorted(os.listdir(SOURCE)) if f.endswith('.svg')]
     data = lambda ops, suffix='': ', '.join(v + suffix if '.' in v else v for op in ops for v in flat(op))
@@ -216,11 +232,48 @@ def main():
     for _, filled, ops in icons:
         cs += ['        (', '            [', *rows(ops, '                '), '            ],',
                f'            {"true" if filled else "false"}, [{edge(ops)}]),']
+    zh, en = meanings('ICONS.md', '含义'), meanings('ICONS_EN.md', 'Meanings')
+    assert [[stem for stem, _ in g[1]] for g in zh] == [[stem for stem, _ in g[1]] for g in en], 'ICONS.md and ICONS_EN.md list different icons'
+    cs += ['    ];', '',
+           '    // The icon library\'s tables of meanings (docs/ICONS.md and ICONS_EN.md), in its groups: English, then Chinese.',
+           '    internal static readonly (string Group, string GroupZh, (Icon Icon, string Meaning, string MeaningZh)[] Icons)[] Meanings =',
+           '    [']
+    for (group, rows), (groupZh, rowsZh) in zip(en, zh):
+        cs += [f'        ({cs_string(group)}, {cs_string(groupZh)},', '        [']
+        cs += [f'            (Icon.{pascal(stem)}, {cs_string(m)}, {cs_string(mz)}),' for (stem, m), (_, mz) in zip(rows, rowsZh)]
+        cs += ['        ]),']
     cs += ['    ];', '}', '']
     with open(os.path.join(ROOT, 'settings', 'Atrium.Settings', 'IconData.cs'), 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(cs))
+    with open(os.path.join(ROOT, 'docs', 'images', 'icons.svg'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(gallery(zh, en))
     print(f'{len(icons)} icons')
 
+
+def gallery(zh, en):
+    """The set for the README, in the icon library's groups: each icon in the 24 box at 1.5x, its name under it."""
+    cols, cw, ch, pad, head = 8, 112, 92, 16, 36
+    shapes = {f[:-4]: load(os.path.join(SOURCE, f)) for f in os.listdir(SOURCE) if f.endswith('.svg')}
+    h = pad
+    for _, rows in en:
+        h += head + (len(rows) + cols - 1) // cols * ch
+    w, h = cols * cw + 2 * pad, h + pad
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">',
+           f'<rect width="{w}" height="{h}" rx="24" fill="#F7F7FA"/>',
+           '<g font-family="Segoe UI, -apple-system, sans-serif" font-size="11" fill="#6E6E73" text-anchor="middle">']
+    y = pad
+    for (group, rows), (groupZh, _) in zip(en, zh):
+        out.append(f'<text x="{pad + 8}" y="{y + 24}" text-anchor="start" font-size="13" font-weight="600" fill="#3A3A3C">{groupZh} · {group}</text>')
+        y += head
+        for i, (stem, _) in enumerate(rows):
+            filled, ops = shapes[stem]
+            x, top = pad + i % cols * cw, y + i // cols * ch
+            d = ''.join({MOVE: 'M', LINE: 'L', CUBIC: 'C', CLOSE: 'Z'}[op[0]] + ' '.join(num(v) for v in op[1:]) for op in ops)
+            paint = 'fill="#111317" fill-rule="evenodd"' if filled else 'fill="none" stroke="#111317" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
+            out.append(f'<g transform="translate({x + cw / 2 - 18} {top + 12}) scale(1.5)"><path d="{d}" {paint}/></g>')
+            out.append(f'<text x="{x + cw / 2}" y="{top + 70}">{stem}</text>')
+        y += (len(rows) + cols - 1) // cols * ch
+    return '\n'.join(out + ['</g>', '</svg>', ''])
 
 if __name__ == '__main__':
     main()

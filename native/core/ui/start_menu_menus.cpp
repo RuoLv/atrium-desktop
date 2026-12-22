@@ -5,6 +5,7 @@
 
 #include "localization.h"
 #include "log.h"
+#include "shell/app_catalog_rules.h"
 
 #include <shlobj.h>
 
@@ -44,13 +45,14 @@ bool TileHasApp(const std::vector<StartTile>& tiles, const std::wstring& id)
 
 void AppendAppContextEntries(std::vector<MenuEntry>& entries, const CatalogApp& app, bool onStart, bool inFolder, bool hidden)
 {
+    const bool hasFile = !CatalogFileLocationCandidate(app).empty();
     entries.push_back({Tr(L"Open"), kOpen});
-    if (!AppCatalog::FileLocation(app).empty()) {
+    if (hasFile) {
         entries.push_back({Tr(L"Run as administrator"), kAdmin});
         entries.push_back({Tr(L"Open File Location"), kLocation});
     }
     entries.push_back({});
-    if (!app.searchOnly || !AppCatalog::FileLocation(app).empty())
+    if (!app.searchOnly || hasFile)
         entries.push_back({Tr(L"Pin to taskbar"), kPinBar});
     if (!onStart) {
         entries.push_back({Tr(L"Pin to Start"), kPinStart});
@@ -245,7 +247,7 @@ void StartMenu::RunContextCommand(int cmd, const CatalogApp& app, const std::wst
         break;
     case kAdmin:
         Close(true);
-        AppCatalog::LaunchAsAdmin(app);
+        QueueAdminLaunch(app);
         break;
     case kLocation:
         Close(true);

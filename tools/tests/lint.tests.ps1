@@ -40,6 +40,14 @@ function New-TemplateRepo([string]$dir) {
         "   VALUE `"FileVersion`", `"2.7.0`"`n   VALUE `"ProductVersion`", `"2.7.0`"`n  END`n END`nEND")
     Write-RepoFile $dir 'settings/Atrium.Settings/Atrium.Settings.csproj' '<Project><PropertyGroup><Version>2.7.0</Version></PropertyGroup></Project>'
     Write-RepoFile $dir 'settings/Atrium.Settings/app.manifest' '<assemblyIdentity version="2.7.0.0" />'
+    # One icon and its matching documentation and generated enums.
+    Write-RepoFile $dir 'assets/icons/dot-filled.svg' ('<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">' +
+        '<circle cx="12" cy="12" r="4"/></svg>')
+    foreach ($doc in 'docs/ICONS.md', 'docs/ICONS_EN.md') {
+        Write-RepoFile $dir $doc '| `dot-filled` | Dot |'
+    }
+    Write-RepoFile $dir 'native/core/render/icon_data.h' "// Test icons.`n#pragma once`n`nenum class Icon : uint8_t {`n    DotFilled,`n};"
+    Write-RepoFile $dir 'settings/Atrium.Settings/IconData.cs' "public enum Icon`n{`n    DotFilled,`n}"
     Write-RepoFile $dir 'tools/Uninstall.ps1' '# ok' $true $true
     Write-RepoFile $dir 'tools/Update.ps1' '# ok' $true $true
     Write-RepoFile $dir 'tools/lint-baseline.json' '{}'
@@ -84,6 +92,11 @@ function New-NestedBranchBody([string]$varName, [int]$depth, [int]$baseIndent) {
 try {
     # 1. Clean baseline
     Invoke-LintCase (New-FixtureRepo 'clean') @() 0 @('lint: clean')
+    $r = New-FixtureRepo 'icons'
+    Write-RepoFile $r 'docs/ICONS.md' '| `missing` | Missing |'
+    Write-RepoFile $r 'settings/Atrium.Settings/IconData.cs' "public enum Icon`n{`n    Missing,`n}"
+    Write-RepoFile $r 'native/core/icon.cpp' 'auto icon = Icon::Missing;'
+    Invoke-LintCase $r @() 1 @(': icon-meaning:', ': icon-generated:', ': icon-name:')
 
     # 2. Text & BOM rules
     $r = New-FixtureRepo 'cpp-bom'; Write-RepoFile $r 'native/core/a.cpp' 'int kX = 1;' $false $true
@@ -132,6 +145,10 @@ try {
         @('native/core/ui/foo.cpp', 'void F() { FooAsync(1).get(); }', ': ui-winrt-blocking-get:'),
         @('native/core/ui/foo.cpp', 'void F() { std::thread([=] {}); }', ': thread-default-capture:'),
         @('native/core/a.cpp', 'void F(std::thread& t) { t.detach(); }', ': detach:'),
+        @('native/core/a.cpp', 'void F() { worker = std::thread([&] { Run(); }); }', ': thread-capture:'),
+        @('native/core/a.cpp', 'void F() { worker.Post({}, [&] { Run(); }); }', ': thread-capture:'),
+        @('native/core/ui/a.cpp', 'void F() { QueueShellJob([&] { Run(); }); }', ': thread-capture:'),
+        @('native/core/a.cpp', "void F() { std::jthread worker{`n[&, id] { Run(id); }}; }", ': thread-capture:'),
         @('native/core/a.cpp', "void F()`n{`n    try {`n        Foo();`n    } catch (const std::exception&) {`n    }`n}", ': try:'),
         @('native/core/a.cpp', "void F()`n{`n    try {`n        Foo();`n    } catch (...) {`n    }`n}", ': try:'),
         @('native/core/a.cpp', ("void F()`n{`n    try {`n        Foo();`n    } catch (const winrt::hresult_error&) {`n" +

@@ -22,6 +22,12 @@
 
 namespace atrium::index {
 
+// Determines whether a mount can keep its live index when the volume list changes.
+bool SameVolumeIdentity(const VolumeInfo& a, const VolumeInfo& b);
+
+// The snapshot is a startup accelerator. Changes since it was written are replayed from NTFS.
+bool ShouldSaveVolumeCache(uint64_t mutations, ULONGLONG elapsedMs, bool stopping);
+
 struct IndexerServiceConfig {
     bool indexRemovableVolumes = true; // default ON for NTFS/exFAT USB disks
 };

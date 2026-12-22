@@ -326,6 +326,17 @@ TEST(DisplaySettingsTest, MenuBarMonochromeRoundTrip)
     EXPECT_TRUE(parsed.menuBarMonochrome);
 }
 
+TEST(DisplaySettingsTest, MenuBarAppsRunningOnlyDefaultsToShowingEveryPinnedApp)
+{
+    Settings settings, parsed;
+    EXPECT_FALSE(settings.menuBarAppsRunningOnly) << "kept apps show as shortcuts by default";
+    EXPECT_TRUE(Settings::FromJson(LR"({})", Settings{}, parsed) && !parsed.menuBarAppsRunningOnly) << "a missing key keeps the default";
+    settings.menuBarAppsRunningOnly = true;
+    EXPECT_TRUE(Settings::FromJson(settings.ToJson(), Settings{}, parsed) && parsed.menuBarAppsRunningOnly) << "survives a round trip";
+    EXPECT_TRUE(Settings::FromJson(LR"({})", settings, parsed) && parsed.menuBarAppsRunningOnly) << "a partial update keeps it";
+    EXPECT_TRUE(Settings::FromJson(LR"({"menuBarAppsRunningOnly":false})", settings, parsed) && !parsed.menuBarAppsRunningOnly) << "an explicit false is read";
+}
+
 TEST(DisplaySettingsTest, MenuBarItemsKeepTheirOrderAndTheSystemsEntries)
 {
     Settings parsed;
@@ -392,6 +403,17 @@ TEST(DisplaySettingsTest, StageDragMergeAndFlags)
                 Settings::FromJson(LR"({"barReserve":false,"barFullscreenHide":false})", Settings{}, parsed) && !parsed.barReserve &&
                 !parsed.barFullscreenHide && Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && !parsed.barReserve && !parsed.barFullscreenHide)
         << "barReserve and barFullscreenHide are on by default, and off survives saving";
+    EXPECT_TRUE(defaults.menuBarFullscreenHide && Settings::FromJson(LR"({"menuBarFullscreenHide":false})", Settings{}, parsed) &&
+                !parsed.menuBarFullscreenHide && Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && !parsed.menuBarFullscreenHide)
+        << "menuBarFullscreenHide is on by default, and off survives saving";
+    EXPECT_TRUE(defaults.menuBarAutoHide == L"never" && Settings::FromJson(LR"({"menuBarAutoHide":"fullscreen"})", Settings{}, parsed) &&
+                parsed.menuBarAutoHide == L"fullscreen" && Settings::FromJson(LR"({"menuBarAutoHide":"always"})", Settings{}, parsed) &&
+                parsed.menuBarAutoHide == L"always" && Settings::FromJson(LR"({"menuBarAutoHide":"__invalid__"})", Settings{}, parsed) &&
+                parsed.menuBarAutoHide == L"never" && Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && parsed.menuBarAutoHide == L"never")
+        << "menuBarAutoHide defaults to never, fullscreen/always survive saving, and bad values fall back to never";
+    EXPECT_TRUE(!defaults.menuBarDodge && Settings::FromJson(LR"({"menuBarDodge":true})", Settings{}, parsed) && parsed.menuBarDodge &&
+                Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && parsed.menuBarDodge)
+        << "menuBarDodge is off by default, and on survives saving";
     EXPECT_TRUE(defaults.windowPeek && Settings::FromJson(LR"({"windowPeek":false})", Settings{}, parsed) && !parsed.windowPeek &&
                 Settings::FromJson(parsed.ToJson(), Settings{}, parsed) && !parsed.windowPeek)
         << "windowPeek is on by default, and off survives saving";
@@ -467,6 +489,19 @@ TEST(DisplaySettingsTest, ExtrasSettings)
                 parsed.nowPlayingMotion == L"normal" && parsed.nowPlayingAppMode == L"all" && parsed.nowPlayingApps.empty() && !parsed.showFolderStacks &&
                 parsed.folderStackLayout == L"fan" && parsed.folderStackMax == 8 && parsed.folderStacks.empty() && parsed.folderStackFiles.empty())
         << "old settings receive extras defaults";
+
+    EXPECT_TRUE(defaults.iconPack.empty() && Settings::FromJson(LR"({})", Settings{}, parsed) && parsed.iconPack.empty())
+        << "no icon pack is active by default and for old settings";
+    Settings pack;
+    pack.iconPack = L"My Pack";
+    EXPECT_TRUE(Settings::FromJson(pack.ToJson(), Settings{}, parsed) && parsed.iconPack == L"My Pack") << "an icon pack survives saving";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":"  MyPack  "})", Settings{}, parsed) && parsed.iconPack == L"MyPack") << "an icon pack id is trimmed";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":"../evil"})", Settings{}, parsed) && parsed.iconPack.empty()) << "an icon pack id cannot leave Icons";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":"a\\b"})", Settings{}, parsed) && parsed.iconPack.empty()) << "an icon pack id is one folder name";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":".."})", Settings{}, parsed) && parsed.iconPack.empty()) << "an icon pack id is never a parent folder";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":".hidden"})", Settings{}, parsed) && parsed.iconPack.empty()) << "an icon pack id never starts with a dot";
+    EXPECT_TRUE(Settings::FromJson(LR"({"iconPack":false})", pack, parsed) && parsed.iconPack == pack.iconPack)
+        << "a malformed icon pack retains the current value";
 
     Settings custom;
     custom.showLaunchpad = false;

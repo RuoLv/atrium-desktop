@@ -154,7 +154,7 @@ void Launchpad::ShowCategory(const std::wstring& id)
 
 bool Launchpad::ScrollCategories(int delta)
 {
-    if (!query_.empty() || !openFolder_.empty() || catMaxScroll_ <= 0.f)
+    if (!Query().empty() || !openFolder_.empty() || catMaxScroll_ <= 0.f)
         return false;
     catScrollX_ = std::clamp(catScrollX_ - float(delta) * 0.4f, 0.f, catMaxScroll_);
     surface_.Invalidate();
@@ -171,11 +171,8 @@ void Launchpad::PaintOneCategoryPill(Canvas& c, const Theme& t, D2D1_RECT_F pill
             catDragPills_.push_back({vis, catIndex});
     }
     if (editing) {
-        catEditRect_ = pill;
-        const UINT blink = GetCaretBlinkTime();
-        const bool caretOn = shown >= 1.f && (blink == INFINITE || (ULONGLONG(c.now) / std::max(1u, blink)) % 2 == 0);
-        const kit::FieldParts parts = kit::Field(c, t, pill, {nameDraft_, composition_, Tr(L"Category name"), true, caretOn, false, true}, false, {});
-        caretX_ = parts.caretX;
+        editField_.SetPlaceholder(Tr(L"Category name"), false);
+        editField_.Paint(c, t, pill, shown >= 1.f);
         return;
     }
     const bool dragTarget = catIndex >= 0 && lifted_ >= 0 && Arranging() && catDragHover_ == catIndex;
@@ -193,14 +190,11 @@ void Launchpad::PaintOneCategoryPill(Canvas& c, const Theme& t, D2D1_RECT_F pill
 
 void Launchpad::PaintNewCategoryPill(Canvas& c, const Theme& t, D2D1_RECT_F editRect, D2D1_RECT_F barClip, float shown)
 {
-    catEditRect_ = editRect;
     const D2D1_RECT_F vis = D2D1::RectF(std::max(editRect.left, barClip.left), editRect.top, std::min(editRect.right, barClip.right), editRect.bottom);
     if (vis.right > vis.left)
         hits_.push_back({vis, kCatEditBox});
-    const UINT blink = GetCaretBlinkTime();
-    const bool caretOn = shown >= 1.f && (blink == INFINITE || (ULONGLONG(c.now) / std::max(1u, blink)) % 2 == 0);
-    const kit::FieldParts parts = kit::Field(c, t, editRect, {nameDraft_, composition_, Tr(L"New category"), true, caretOn, false, true}, false, {});
-    caretX_ = parts.caretX;
+    editField_.SetPlaceholder(Tr(L"New category"), false);
+    editField_.Paint(c, t, editRect, shown >= 1.f);
 }
 
 void Launchpad::PaintAddCategoryButton(Canvas& c, const Theme& t, D2D1_RECT_F addRect, D2D1_RECT_F barClip)
@@ -233,7 +227,8 @@ void Launchpad::PaintCategoryBar(Canvas& c, const Theme& t, float shown)
     pills.reserve(1 + layout_.categories.size());
 
     auto measureEditW = [&](const wchar_t* placeholder) {
-        const std::wstring text = nameDraft_.empty() && composition_.empty() ? std::wstring(placeholder) : nameDraft_ + composition_;
+        const std::wstring shown = editField_.DisplayText();
+        const std::wstring text = shown.empty() ? std::wstring(placeholder) : shown;
         return std::clamp(std::max(96.f, c.TextWidth(text, design::kTypeBody, DWRITE_FONT_WEIGHT_SEMI_BOLD) + 28.f), 96.f, 200.f);
     };
 
@@ -357,29 +352,28 @@ void Launchpad::OpenCategoryMenu(int catIndex, POINT screen)
 
 void Launchpad::StartCategoryEdit(InlineEdit mode, const std::wstring& catId)
 {
-    if (!query_.empty() || !openFolder_.empty())
+    if (!Query().empty() || !openFolder_.empty())
         return;
     if (inlineEdit_ != InlineEdit::None)
         FinishInlineEdit(false);
     inlineEdit_ = mode;
     editCatId_ = catId;
-    searchFocused_ = false;
+    searchField_.SetFocused(false);
     hover_ = -1;
     hoverHit_ = kGlass;
     tipText_.clear();
     tipRect_ = {};
-    composition_.clear();
-    if (mode == InlineEdit::NewCategory) {
-        nameDraft_.clear();
-    } else {
+    std::wstring draft;
+    if (mode != InlineEdit::NewCategory) {
         const auto it = std::ranges::find(layout_.categories, catId, &LaunchpadCategory::id);
-        nameDraft_ = it != layout_.categories.end() ? CategoryTitle(*it) : std::wstring{};
+        draft = it != layout_.categories.end() ? CategoryTitle(*it) : std::wstring{};
     }
+    editField_.SetPlaceholder(Tr(mode == InlineEdit::NewCategory ? L"New category" : L"Category name"), false);
+    editField_.Reset(draft);
     ensureCatVisible_ = true;
-    if (const UINT blink = GetCaretBlinkTime(); blink != INFINITE)
-        SetTimer(surface_.Hwnd(), kCaretTimer, std::max(1u, blink), nullptr);
-    PlaceIme();
+    editField_.SetFocused(true);
     surface_.Invalidate();
+    editField_.PlaceIme();
 }
 
 void Launchpad::FinishInlineEdit(bool commit)
@@ -390,12 +384,13 @@ void Launchpad::FinishInlineEdit(bool commit)
     const std::wstring targetId = editCatId_;
     inlineEdit_ = InlineEdit::None;
     editCatId_.clear();
-    composition_.clear();
+    const std::wstring draft = editField_.Text();
+    editField_.SetFocused(false);
+    editField_.Reset();
 
-    const size_t a = nameDraft_.find_first_not_of(L" \t\r\n");
-    const size_t b = nameDraft_.find_last_not_of(L" \t\r\n");
-    const std::wstring clean = a == std::wstring::npos ? std::wstring{} : nameDraft_.substr(a, b - a + 1);
-    nameDraft_.clear();
+    const size_t a = draft.find_first_not_of(L" \t\r\n");
+    const size_t b = draft.find_last_not_of(L" \t\r\n");
+    const std::wstring clean = a == std::wstring::npos ? std::wstring{} : draft.substr(a, b - a + 1);
 
     if (commit) {
         if (mode == InlineEdit::Folder && IsCustomFolder(openFolder_)) {
@@ -535,7 +530,7 @@ void Launchpad::RemoveAppFromCategory(const std::wstring& catId, const std::wstr
 
 bool Launchpad::ShowsAddTile() const
 {
-    return !Picking() && (activeCategory_ == kAllCategoryId || ActiveCategory()) && query_.empty() && openFolder_.empty() && lifted_ < 0;
+    return !Picking() && (activeCategory_ == kAllCategoryId || ActiveCategory()) && Query().empty() && openFolder_.empty() && lifted_ < 0;
 }
 
 void Launchpad::StartPicking()
@@ -552,9 +547,8 @@ void Launchpad::StartPicking()
             picked_.insert(app.id);
     pickedBefore_ = picked_;
     const std::wstring catId = cat->id;
-    query_.clear();
-    composition_.clear();
-    searchFocused_ = false;
+    searchField_.SetFocused(false);
+    searchField_.Reset();
     ShowCategory(kAllCategoryId);
     pickCategory_ = catId;
     surface_.Invalidate();
@@ -640,9 +634,8 @@ void Launchpad::FinishPicking(bool commit)
     picked_.clear();
     pickedBefore_.clear();
     pickOrder_.clear();
-    query_.clear();
-    composition_.clear();
-    searchFocused_ = false;
+    searchField_.SetFocused(false);
+    searchField_.Reset();
     const bool exists = std::ranges::find(layout_.categories, catId, &LaunchpadCategory::id) != layout_.categories.end();
     ShowCategory(exists ? catId : std::wstring(kAllCategoryId));
 }
@@ -687,10 +680,10 @@ void Launchpad::PaintPickHeader(Canvas& c, const Theme& t)
     const float cancelW = button(Tr(L"Cancel"), kBarSidePad, false, kPickCancel, false);
     const float doneW = button(Tr(L"Done"), w_ - kBarSidePad, true, kPickDone, true);
     const auto cat = std::ranges::find(layout_.categories, pickCategory_, &LaunchpadCategory::id);
-    if (pickCategory_ == kExternalPick && openFolder_.empty() && query_.empty())
+    if (pickCategory_ == kExternalPick && openFolder_.empty() && Query().empty())
         c.Text(pickTitle_, D2D1::RectF(kBarSidePad + cancelW + 12.f, y, w_ - kBarSidePad - doneW - 12.f, y + kPillH), design::kTypeBody, t.text,
                DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
-    else if (openFolder_.empty() && query_.empty() && cat != layout_.categories.end())
+    else if (openFolder_.empty() && Query().empty() && cat != layout_.categories.end())
         c.Text(TrFormat(L"Choose apps for %s", CategoryTitle(*cat).c_str()),
                D2D1::RectF(kBarSidePad + cancelW + 12.f, y, w_ - kBarSidePad - doneW - 12.f, y + kPillH), design::kTypeBody, t.text,
                DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);

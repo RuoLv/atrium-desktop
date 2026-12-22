@@ -1,7 +1,7 @@
 #include "ui/now_playing_card.h"
 #include "design_tokens.h"
 
-#include "bar_edge.h"
+#include "ui/popup_theme.h"
 #include "clock.h"
 #include "localization.h"
 #include "log.h"
@@ -218,26 +218,12 @@ void NowPlayingCard::Close()
     closing_ = false;
 }
 
-// kPopupGapDip off the bar's glass: over a horizontal bar its right side lines up with the bar's,
-// beside a vertical one it is centred on the entry; inside the work area.
+// kPopupGapDip off the bar's glass: centred on the entry along the bar, inside the work area.
 void NowPlayingCard::Place(bool show)
 {
-    MONITORINFO mi{sizeof(mi)};
-    GetMonitorInfoW(MonitorFromRect(&bar_, MONITOR_DEFAULTTONEAREST), &mi);
-    const RECT& work = mi.rcWork;
-    const float s = PopupScale(bar_);
-    const LONG w = std::lround(kW * s), h = std::lround(kH * s), gap = std::lround(kPopupGapDip * s);
-    const LONG ex = (entry_.left + entry_.right) / 2, ey = (entry_.top + entry_.bottom) / 2;
-    const BarEdge edge = EdgeOf(bar_);
-    RECT r{};
-    r.left = edge == BarEdge::Left ? bar_.right + gap : edge == BarEdge::Right ? bar_.left - gap - w : bar_.right - w;
-    r.top = Vertical(edge) ? ey - h / 2 : edge == BarEdge::Top ? bar_.bottom + gap : bar_.top - gap - h;
-    r.left = std::clamp(r.left, work.left + gap, std::max(work.left + gap, work.right - gap - w));
-    r.top = std::clamp(r.top, work.top + gap, std::max(work.top + gap, work.bottom - gap - h));
-    r.right = r.left + w;
-    r.bottom = r.top + h;
+    const RECT r = PopupRect(bar_, D2D1::SizeF(kW, kH), PopupAlign::Right, entry_);
     if (show)
-        surface_.Show(r, true, POINT{ex, ey});
+        surface_.Show(r, true, PopupOrigin(bar_, r, entry_));
     else
         surface_.Move(r);
 }

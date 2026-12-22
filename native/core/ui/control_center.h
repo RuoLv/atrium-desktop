@@ -21,6 +21,7 @@
 #include "shell/projection.h"
 #include "shell/radios.h"
 #include "shell/system_status.h"
+#include "shell/vpn.h"
 #include "shell/weather.h"
 #include "shell/wifi.h"
 #include "ui/kit.h"
@@ -28,10 +29,12 @@
 #include "ui/surface.h"
 
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -41,10 +44,14 @@
 
 namespace atrium {
 
+class IconPack;
 struct RadioRead;
 struct AudioRead;
 
 std::wstring WifiTileSubtitle(const SystemStatus& status, bool radiosRead, bool wifiPresent, bool wifiOn, bool privateMode);
+
+enum class BluetoothOp { Connect, Disconnect, Forget };
+bool BluetoothOpSettled(BluetoothOp op, const BluetoothDevice* current);
 
 class ControlCenter {
 public:
@@ -58,8 +65,9 @@ public:
     enum class Panel { All, Wifi, Bluetooth, Weather, Network };
     // anchor: the status ring on screen; bar: the bar's glass shape.
     void Open(RECT anchor, RECT bar, Panel panel = Panel::All);
-    void Close();
+    void Close(bool animate = true);
     bool Visible() const { return surface_.Visible(); }
+    Panel CurrentPanel() const { return panel_; }
     ULONGLONG LastClosed() const { return lastClosed_; }
     void SetRadius(float dip)
     {
@@ -68,6 +76,8 @@ public:
     }
     void SetBarHeight(float dip) { barH_ = dip; }
     void SetStatus(const SystemStatus& status);
+    // Bluetooth radio state already known to the menu bar, so the first open does not flash off.
+    void SetBluetoothRadio(bool present, bool on);
     // The weather the menu bar shows, for the weather page.
     void SetWeather(const Weather& weather);
     // Live network throughput and 60-second history, for the menu bar's network speed page.
@@ -76,12 +86,16 @@ public:
     void BrightnessChanged(int percent);
     // An app session changed outside this panel (for example a taskbar gesture).
     void AudioChanged();
+    // Pictures of the active icon pack replace the sound page's app icons (docs/ICON-PACKS.md);
+    // nullptr returns to the Windows icons. UI thread.
+    void SetIconPack(std::shared_ptr<IconPack> pack);
     // Stage Manager's state, for its switch.
     void SetStage(bool on, bool onRight);
     void SetDoNotDisturb(bool on);
     // The optional modules under the connections, in their rows (controlRows, control_rows.h): Stage
     // Manager's switch, the system's (energy saver, dark mode, mobile hotspot, Do Not Disturb, airplane
-    // mode, the desktop's icons) and the actions (a screenshot, a recording, the calculator, Settings).
+    // mode, the desktop's icons), VPN (its own page with the phonebook's connections) and the actions
+    // (a screenshot, a recording, the calculator, Settings).
     // buttonSize: a round module's diameter (controlButtonSize).
     void SetModules(std::vector<std::wstring> rows, int buttonSize);
 
@@ -92,7 +106,7 @@ public:
 
 private:
     friend struct ControlCenterAudioProbe;
-    enum class Page { Main, Wifi, Bluetooth, Sound, Cast, Displays, Weather, Network };
+    enum class Page { Main, Wifi, Bluetooth, Sound, Cast, Displays, Weather, Network, Vpn };
     struct Hit {
         D2D1_RECT_F rect;
         std::wstring id;
@@ -101,6 +115,8 @@ private:
     static constexpr UINT WM_CC_MODULES = WM_APP + 0x5A; // the system's switches were read (moduleSlot_)
     static constexpr UINT WM_CC_JOINED = WM_APP + 0x5C;  // a Wi-Fi network was joined, or not (joinSlot_)
     static constexpr UINT WM_CC_BT_DONE = WM_APP + 0x5D; // a Bluetooth device was asked to connect or go (wParam: it answered)
+    static constexpr UINT WM_CC_VPN = WM_APP + 0x5E;     // the VPN list was read (vpnSlot_)
+    static constexpr UINT WM_CC_VPN_OP = WM_APP + 0x5F;  // a VPN was dialed or hung up (vpnOpSlot_)
     static constexpr float kSliderH = design::kRowXl, kHeader = design::kRowL, kFooter = design::kRowM, kSection = design::kRowXs, kAppRowH = design::kRowL,
                            kModeH = design::kRowXl;
     // The weather page: the temperature now, the next hours, a row a day.
@@ -108,9 +124,11 @@ private:
     static constexpr int kDays = 5;
     // The menu bar's network speed card (matching the medium Network widget body).
     static constexpr float kNetBodyH = 136, kNetEmptyH = 88;
+    // The VPN empty state: 32 icon + gaps + title + two-line note + 24 vertical padding each side.
+    static constexpr float kVpnEmptyH = 148;
     // Every page's list shows at most kListRows rows; more scroll within (PaintList).
     static constexpr int kListRows = 6;
-    enum class List { Wifi, Bluetooth, Outputs, Apps, Displays, BrightDisplays, Count };
+    enum class List { Wifi, Bluetooth, Outputs, Apps, Displays, BrightDisplays, Vpn, Count };
     static constexpr double kPageMs = 320;
     struct Worker {
         void Post(std::wstring key, std::function<void()> task)
@@ -155,8 +173,22 @@ private:
         bool stop = false;
         std::thread thread;
     };
+    // Single-threaded VPN worker that waits on both queued tasks and a RAS connect/disconnect
+    // notification handle (WatchVpnChanges) so VPN state updates live without polling.
+    struct VpnWorker {
+        void Post(std::wstring key, std::function<void()> task, std::function<void()> onChange);
+        void Stop();
+        void Run();
+        std::mutex lock;
+        std::deque<std::pair<std::wstring, std::function<void()>>> tasks;
+        std::function<void()> onRasChange;
+        HANDLE wake = nullptr;
+        bool stop = false;
+        std::thread thread;
+    };
 
     void Paint(Canvas& c);
+    std::vector<ShapeDip> InitialShapes(const RECT& r) const;
     std::vector<ShapeDip> BuildMorphShapes(D2D1_RECT_F card, float e) const;
     void PaintMain(Canvas& c, const Theme& t);
     void PaintMainConnections(Canvas& c, const Theme& t, D2D1_RECT_F conn, float modR);
@@ -173,6 +205,9 @@ private:
     void PaintWifiLocationPrompt(Canvas& c, const Theme& t, float w, float& y);
     void PaintBluetooth(Canvas& c, const Theme& t, D2D1_RECT_F card);
     void PaintBluetoothRow(Canvas& c, const Theme& t, const BluetoothDevice& d, int i, float w, float y);
+    void PaintBluetoothOpen(Canvas& c, const Theme& t, const BluetoothDevice& d, D2D1_RECT_F room);
+    void PaintVpn(Canvas& c, const Theme& t, D2D1_RECT_F card);
+    void PaintVpnRow(Canvas& c, const Theme& t, const VpnEntry& v, int i, float w, float y);
     void PaintWeather(Canvas& c, const Theme& t, D2D1_RECT_F card);
     void PaintWeatherNow(Canvas& c, const Theme& t, float y);
     void PaintWeatherHours(Canvas& c, const Theme& t, float y);
@@ -237,9 +272,21 @@ private:
     bool WantsKeys() const; // the open row asks for a password
     void Typing(bool on);   // the password field takes the keys (no input method), its caret blinks
     void PasteKey();
-    void ToggleBluetooth(size_t index);
+    // Bluetooth's open row (btOpen_): its device, the height it adds, and connect / disconnect / forget actions.
+    const BluetoothDevice* OpenBluetoothDevice() const;
+    float BtOpenH() const;
+    void OpenBluetoothRow(const std::wstring& name);
+    bool ActivateBluetooth(const std::wstring& id);
+    void RunBluetoothOp(const BluetoothDevice& d, BluetoothOp op);
     void OnBluetoothDone();
     void SettleBluetooth(); // devices read: those on their way that got there (or gave up) are done
+    bool BluetoothKnown() const { return radiosRead_ || btRadioKnown_; }
+    // The VPN page (shell/vpn.h): the phonebook's connections read, one dialed or hung up.
+    bool VpnPlaced() const; // the module in the rows: its state on the main page, its page opened
+    void ReadVpns();
+    void OnVpns();
+    void VpnOp(size_t index);
+    void OnVpnOp();
     void CastOp(std::wstring t);
     void OnProjected();
     void OnRadiosResult();
@@ -305,6 +352,7 @@ private:
     SystemStatus status_;
     RadioState radios_;
     bool radiosRead_ = false;
+    bool btRadioKnown_ = false;
     bool brightRead_ = false; // the brightness, once per opening (WMI is slow)
     std::vector<BluetoothDevice> devices_;
     bool devicesRead_ = false;
@@ -329,6 +377,7 @@ private:
     unsigned audioGen_ = 0;
     std::wstring outputIntent_;
     Page page_ = Page::Main;
+    Panel panel_ = Panel::All;
     bool alone_ = false; // opened on one page (Panel), without the rest
     double pageMs_ = 0;
     int pageDir_ = 0;
@@ -370,9 +419,11 @@ private:
     std::map<std::wstring, int> monPending_;
     std::deque<std::pair<std::wstring, int>> monDone_;
     // Sound output page.
+    std::shared_ptr<IconPack> iconPack_; // the active pack (read with the sound page's app icons)
     std::vector<AudioOutput> outputs_;
     std::vector<AudioApp> apps_;
     bool audioRead_ = false;
+    unsigned audioIconGen_ = 0;                  // changes with the pack: the audio icons are drawn anew
     std::unordered_set<std::wstring> iconTried_; // apps whose icon was asked for
     std::vector<D2D1_RECT_F> appTracks_;   // the apps' sliders, DIP
     // Cast page.
@@ -394,13 +445,39 @@ private:
     std::wstring wifiOpen_, wifiKey_, wifiJoining_, wifiError_;
     bool wifiKeyShown_ = false, wifiAuto_ = true, wifiAskKey_ = false, typing_ = false, caretOn_ = true;
     std::optional<std::pair<std::wstring, WifiJoinResult>> joinSlot_;
-    // Bluetooth devices on their way (by name): connecting (true) or not, since when; one that did not.
-    std::map<std::wstring, std::pair<bool, ULONGLONG>> btBusy_;
-    std::wstring btFailed_;
-    std::vector<std::pair<std::wstring, bool>> btDone_; // WM_CC_BT_DONE: each device asked, and whether its driver answered
+    // Bluetooth's open row (by name), in-flight operations, and the last failure to display.
+    struct BtBusyState {
+        BluetoothOp op = BluetoothOp::Connect;
+        ULONGLONG since = 0;
+    };
+    struct BtDoneItem {
+        std::wstring name;
+        BluetoothOp op = BluetoothOp::Connect;
+        bool ok = false;
+    };
+    std::wstring btOpen_, btFailed_, btError_;
+    std::map<std::wstring, BtBusyState> btBusy_;
+    std::vector<BtDoneItem> btDone_; // WM_CC_BT_DONE: each device asked, and whether its driver answered
+    // The VPN page's connections (shell/vpn.h): the phonebook read, one on its way (connecting or
+    // not), and the one whose last try did not (with its plain failure reason).
+    struct VpnOpResult {
+        std::wstring name;
+        bool connect = false;
+        VpnDial status = VpnDial::Failed;
+        VpnFailure failure = VpnFailure::None;
+    };
+    std::vector<VpnEntry> vpns_;
+    bool vpnRead_ = false;
+    std::wstring vpnBusy_, vpnFailed_;
+    VpnFailure vpnFailure_ = VpnFailure::None;
+    bool vpnBusyConnect_ = false;
+    std::atomic<bool> vpnPlaced_{false};
+    std::optional<std::vector<VpnEntry>> vpnSlot_;
+    std::optional<VpnOpResult> vpnOpSlot_;
     Weather weather_;
     NetworkSnapshot network_;
     Worker fastWorker_, slowWorker_, wifiWorker_, audioWorker_;
+    VpnWorker vpnWorker_;
 };
 
 } // namespace atrium

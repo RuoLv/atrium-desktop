@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Atrium.Settings"
     Title="Atrium Settings">
-    <!-- Three columns (DESIGN.md §17): the sidebar on the window's material; the workspace (live preview,
+    <!-- Three columns (DESIGN.md §19): the sidebar on the window's material; the workspace (live preview,
          the page's main choices) scrolling on its own; the inspector (the page's other parameters) on the right,
          scrolling on its own. A narrow window folds the inspector under the workspace (OnContentSizeChanged). -->
     <Grid x:Name="RootGrid" KeyboardAcceleratorPlacementMode="Hidden">
@@ -688,6 +688,8 @@
                                 <TextBlock Text="Show on the bar" Style="{StaticResource SectionStyle}" />
                                 <local:ToggleTile x:Name="RunningSwitch" Title="Running apps" SwitchName="Show running apps" Toggled="OnRunningToggled"
                                                   Flat="True" Note="After pinned apps, other running apps appear with a small dot below." />
+                                <local:ToggleTile x:Name="CombineSwitch" Title="Combine an app's windows" SwitchName="Combine an app's windows"
+                                                  Toggled="OnCombineToggled" Flat="True" Note="Off: each window of an app has its own icon on the taskbar." />
                                 <local:ToggleTile x:Name="TaskbarAppVolumeSwitch" Title="Per-app volume on the taskbar"
                                                   SwitchName="Per-app volume on the taskbar" Toggled="OnTaskbarAppVolumeToggled" Flat="True"
                                                   Note="Scroll on an app icon to change its volume; Ctrl+click mutes it." />

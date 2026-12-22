@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace atrium::tray {
@@ -76,6 +77,8 @@ std::wstring RepairMojibakeTip(const std::wstring& tip);
 std::wstring FallbackRecordTip(const Record& r);
 std::wstring Title(const std::wstring& tip);
 std::wstring Key(const std::wstring& text);
+// Explorer's record id "uid:<pid>:<hwnd>:<uid>": the icon's owner window and process.
+bool ParseExplorerRecordId(std::wstring_view recordId, uint32_t& pid, uint64_t& hwnd, uint64_t& uid);
 Result Match(const std::vector<Button>& buttons, const std::vector<Record>& records, const std::vector<Program>& programs = {});
 MergedTrayView MergeHostedIcons(const std::vector<HostedEntry>& hosted, const std::vector<ExplorerEntry>& explorer);
 } // namespace atrium::tray

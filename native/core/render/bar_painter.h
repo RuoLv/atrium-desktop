@@ -40,6 +40,7 @@ struct SceneItem {
     D2D1_RECT_F plate{};       // hover/active plate around the icon, same centre
     std::shared_ptr<const IconImage> image; // may be null while loading
     uint64_t imageId = 0;      // identity of `image` for the bitmap cache
+    bool builtinPicture = false; // an icon pack's picture replaces one of the bar's own marks
     bool running = false;
     bool active = false;
     bool attention = false;

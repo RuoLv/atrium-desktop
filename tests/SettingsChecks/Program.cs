@@ -37,15 +37,38 @@ Require(BarSettings.FromJson(JsonNode.Parse("""{"nearLeave":4}""")!.AsObject(), 
     "A partial four-DIP leave update must not be replaced with the default forty-eight.");
 Require(BarSettings.FromJson([], new()).SameAs(new()), "Old files must receive display defaults.");
 var legacySpotlight = BarSettings.FromJson(new JsonObject { ["spotlight"] = false }, new());
+Require(legacySpotlight.SpotlightWsl, "Existing Spotlight configurations should include WSL files in enhanced search by default.");
 Require(!legacySpotlight.Spotlight && legacySpotlight.ShowSpotlight && !legacySpotlight.SpotlightOnTaskbar,
     "Upgrades must keep disabled Spotlight shortcuts off.");
 foreach (string shortcut in new[] { "alt+space", "ctrl+space", "off" })
 {
-    var search = new BarSettings { Spotlight = true, ShowSpotlight = false, SpotlightShortcut = shortcut };
+    var search = new BarSettings { Spotlight = true, ShowSpotlight = false, SpotlightWsl = false, SpotlightShortcut = shortcut };
     var restored = BarSettings.FromJson(search.ToJson(), new());
+    Require(!restored.SpotlightWsl, "Turning off WSL in mixed search must survive a settings round trip.");
     Require(restored.Spotlight && !restored.SpotlightOnTaskbar && restored.SpotlightShortcut == shortcut,
         "Hiding the Spotlight taskbar icon must preserve the shortcut.");
 }
+var sidebarDefaults = new BarSettings();
+Require(!sidebarDefaults.Sidebar && !sidebarDefaults.SidebarOnLeft && sidebarDefaults.SidebarClipboard &&
+        sidebarDefaults.SidebarRecent && sidebarDefaults.SidebarShelf && sidebarDefaults.SidebarShortcut == "ctrl+alt+v",
+    "Sidebar defaults off on the right with all three sections enabled and Ctrl+Alt+V.");
+foreach (string shortcut in new[] { "ctrl+alt+v", "alt+v", "off" })
+{
+    var sb = new BarSettings
+    {
+        Sidebar = true,
+        SidebarOnLeft = true,
+        SidebarClipboard = false,
+        SidebarRecent = true,
+        SidebarShelf = false,
+        SidebarShortcut = shortcut,
+    };
+    var restored = BarSettings.FromJson(sb.ToJson(), new());
+    Require(sb.SameAs(restored) && !sidebarDefaults.SameAs(restored) && restored.SidebarShortcut == shortcut,
+        "Sidebar preferences must survive a round trip and mark the settings dirty.");
+}
+Require(BarSettings.FromJson(JsonNode.Parse("""{"sidebarShortcut":"__bad__"}""")!.AsObject(), new()).SidebarShortcut == "ctrl+alt+v",
+    "Invalid sidebar shortcut must fall back to Ctrl+Alt+V.");
 var disabledLaunchpad = BarSettings.FromJson(new JsonObject { ["launchpad"] = false }, new());
 Require(!disabledLaunchpad.Launchpad && disabledLaunchpad.ShowLaunchpad && !disabledLaunchpad.LaunchpadOnTaskbar,
     "Disabling Launchpad must hide its taskbar entry while preserving the taskbar preference.");
@@ -93,6 +116,17 @@ var visibleOff = BarSettings.FromJson(JsonNode.Parse("""{"barReserve":false,"bar
 Require(new BarSettings().BarReserve && new BarSettings().BarFullscreenHide && !visibleOff.BarReserve && !visibleOff.BarFullscreenHide &&
         BarSettings.FromJson(visibleOff.ToJson(), new()) is { BarReserve: false, BarFullscreenHide: false } && !new BarSettings().SameAs(visibleOff),
     "The always-shown bar keeps room and hides for full-screen apps by default; both off survive a round trip and mark the settings dirty.");
+var menuBarFsOff = BarSettings.FromJson(JsonNode.Parse("""{"menuBarFullscreenHide":false}""")!.AsObject(), new());
+Require(new BarSettings().MenuBarFullscreenHide && !menuBarFsOff.MenuBarFullscreenHide &&
+        BarSettings.FromJson(menuBarFsOff.ToJson(), new()) is { MenuBarFullscreenHide: false } && !new BarSettings().SameAs(menuBarFsOff),
+    "The menu bar hides for full-screen apps by default, and off survives a round trip and marks the settings dirty.");
+Require(new BarSettings().MenuBarAutoHide == "never" &&
+        BarSettings.FromJson(JsonNode.Parse("""{"menuBarAutoHide":"fullscreen"}""")!.AsObject(), new()) is { MenuBarAutoHide: "fullscreen" } &&
+        BarSettings.FromJson(JsonNode.Parse("""{"menuBarAutoHide":"always"}""")!.AsObject(), new()) is { MenuBarAutoHide: "always" } &&
+        BarSettings.FromJson(JsonNode.Parse("""{"menuBarAutoHide":"__invalid__"}""")!.AsObject(), new()) is { MenuBarAutoHide: "never" } &&
+        BarSettings.FromJson(JsonNode.Parse("""{"menuBarDodge":true}""")!.AsObject(), new()) is { MenuBarDodge: true } &&
+        !new BarSettings().MenuBarDodge,
+    "The menu bar stays visible by default; fullscreen/always and dodge survive round trips and invalid modes fall back to never.");
 var dodgeOn = BarSettings.FromJson(JsonNode.Parse("""{"barDodge":true}""")!.AsObject(), new());
 Require(!new BarSettings().BarDodge && dodgeOn.BarDodge &&
         BarSettings.FromJson(dodgeOn.ToJson(), new()).BarDodge && !new BarSettings().SameAs(dodgeOn) &&
@@ -278,6 +312,7 @@ foreach (var edit in new Action<BarSettings>[]
     s => s.DockDisplayMode = "fixed", s => s.DockDisplayDelay += 50, s => s.DockDisplay += "other",
     s => s.DesktopDisplay += "other", s => s.StageDisplayMode = "all", s => s.StageOuterEdge = true,
     s => s.ShowSpotlight = !s.ShowSpotlight,
+    s => s.SpotlightWsl = !s.SpotlightWsl,
     s => s.TaskbarApps = "all", s => s.NotifyPlacement = "dock",
     s => s.NotifyFullscreen = true, s => s.NotifyAlways = true, s => s.NotifyTimeout = 15, s => s.TaskbarRightPrimaryOnly = false,
     s => s.HoverRise = true, s => s.NearEnter += 2, s => s.NearLeave += 2,
@@ -418,6 +453,12 @@ Require(new PinnedApp("Explorer", "", "", "Microsoft.Windows.Explorer").AllowsMu
     };
     Require(BarSettings.FromJson(extrasCustom.ToJson(), new()).SameAs(extrasCustom),
         "Extras settings must survive a round trip.");
+    var packSettings = BarSettings.FromJson(JsonNode.Parse("""{"iconPack":" MyPack "}""")!.AsObject(), new());
+    Require(packSettings.IconPack == "MyPack" && BarSettings.FromJson(packSettings.ToJson(), new()).SameAs(packSettings) &&
+            !extrasDefault.SameAs(packSettings) &&
+            BarSettings.FromJson(JsonNode.Parse("""{"iconPack":"../escape"}""")!.AsObject(), new()).IconPack == "" &&
+            BarSettings.FromJson(JsonNode.Parse("""{"iconPack":".hidden"}""")!.AsObject(), new()).IconPack == "",
+        "The active icon pack must be trimmed, validated, count as an edit and survive a round trip.");
     var ownMaterial = new BarSettings();
     ownMaterial.Materials[(int)MaterialSurface.Start] = BarSettings.Frosted().GlobalMaterial;
     Require(BarSettings.FromJson(ownMaterial.ToJson(), new()).SameAs(ownMaterial) && !ownMaterial.SameAs(new BarSettings()),
@@ -706,6 +747,104 @@ foreach (Match m in sliderMatches)
 }
 Console.WriteLine($"Settings contract passed: {schemaKeySet.Count} keys (4-way), " +
     $"{cases.Count} C++<->C# differential cases, {sliderMatches.Count} sliders aligned.");
+
+// Icon packs: importing a folder or a zip, unsafe paths, unique ids, listing and removing.
+string packCheckRoot = Path.Combine(Path.GetTempPath(), "atrium-icon-pack-checks-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(packCheckRoot);
+try
+{
+    string source = Path.Combine(packCheckRoot, "source");
+    Directory.CreateDirectory(Path.Combine(source, "dock"));
+    File.WriteAllBytes(Path.Combine(source, "chrome.png"), [1, 2, 3, 4]);
+    File.WriteAllBytes(Path.Combine(source, "dock", "start.png"), [1, 2, 3, 4]);
+    File.WriteAllBytes(Path.Combine(source, "dock", "spotlight.png"), [1, 2, 3, 4]);
+    File.WriteAllText(Path.Combine(source, "pack.json"),
+        """{"schema":1,"name":"Test Pack","icons":[{"file":"chrome.png","apps":["chrome.exe"]}],"dock":{"spotlight":"dock/spotlight.png"}}""");
+    string installRoot = Path.Combine(packCheckRoot, "Icons");
+    Require(IconPackCatalog.DockSlots.Contains("spotlight") && IconPackCatalog.IsDockSlot("dock/spotlight.png"),
+        "Spotlight must be one of the Dock entries an icon pack can draw.");
+
+    var imported = IconPackInstaller.ImportFolder(source, installRoot);
+    Require(imported.Ok && imported.PackId is { Length: > 0 }, "An icon pack folder must import.");
+    string importedId = imported.PackId!;
+    Require(Directory.Exists(Path.Combine(installRoot, importedId)), "The imported pack must be stored under Icons.");
+
+    var listedPacks = IconPackCatalog.List(installRoot);
+    Require(listedPacks.Count == 1 && listedPacks[0].Name == "Test Pack" && listedPacks[0].IconCount == 1 && listedPacks[0].SlotCount == 2,
+        "The imported pack must list with its name, its app icon and its taskbar entries.");
+
+    var repeated = IconPackInstaller.ImportFolder(source, installRoot);
+    Require(repeated.Ok && repeated.PackId != importedId && IconPackCatalog.List(installRoot).Count == 2,
+        "Importing the same pack again must get a unique id.");
+    Require(IconPackInstaller.Remove(importedId, installRoot) && !Directory.Exists(Path.Combine(installRoot, importedId)),
+        "An installed pack must be removable.");
+    Require(!IconPackInstaller.Remove("..", installRoot), "A pack id must never reach outside Icons.");
+
+    string zipPath = Path.Combine(packCheckRoot, "MyPack.zip");
+    using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+    {
+        var manifest = zip.CreateEntry("Inner/pack.json");
+        using (var writer = new StreamWriter(manifest.Open()))
+            writer.Write("""{"name":"Zipped","icons":[{"file":"a.png","apps":["a.exe"]}]}""");
+        var picture = zip.CreateEntry("Inner/a.png");
+        using var pictureStream = picture.Open();
+        pictureStream.Write([1, 2, 3, 4]);
+    }
+    var zipped = IconPackInstaller.ImportZip(zipPath, installRoot);
+    Require(zipped.Ok && IconPackCatalog.List(installRoot).Any(p => p.Name == "Zipped"),
+        "An icon pack zip must import, taking the one folder inside it.");
+
+    string evilZip = Path.Combine(packCheckRoot, "evil.zip");
+    using (var zip = ZipFile.Open(evilZip, ZipArchiveMode.Create))
+    {
+        var picture = zip.CreateEntry("../evil.png");
+        using var pictureStream = picture.Open();
+        pictureStream.Write([1, 2, 3, 4]);
+    }
+    var evil = IconPackInstaller.ImportZip(evilZip, installRoot);
+    Require(!evil.Ok && evil.Error == "The icon pack contains an unsafe path.", "A zip entry must not leave the pack folder.");
+
+    string evilManifest = Path.Combine(packCheckRoot, "evil-manifest");
+    Directory.CreateDirectory(evilManifest);
+    File.WriteAllText(Path.Combine(evilManifest, "pack.json"),
+        """{"name":"Evil","icons":[{"file":"a.png","apps":["a.exe"]}],"dock":{"spotlight":"../evil.png"}}""");
+    File.WriteAllBytes(Path.Combine(evilManifest, "a.png"), [1, 2, 3, 4]);
+    var evilDock = IconPackInstaller.ImportFolder(evilManifest, installRoot);
+    Require(!evilDock.Ok && evilDock.Error == "The icon pack contains an unsafe path.",
+        "A Spotlight entry's file must stay inside the pack.");
+
+    Require(!IconPackInstaller.ImportFolder(Path.Combine(packCheckRoot, "missing"), installRoot).Ok, "A missing folder must be refused.");
+    Require(IconPackInstaller.IsSafePackId("My Pack") && !IconPackInstaller.IsSafePackId("..") && !IconPackInstaller.IsSafePackId(".hidden") &&
+            !IconPackInstaller.IsSafePackId("a/b"),
+        "A pack id must be a plain folder name.");
+    Require(IconPackInstaller.SanitizeId("A/B:C") == "A-B-C", "A pack id must be sanitized from the pack's name.");
+
+    // An icon pack template is a starter folder outside Icons, with a manifest, a README and no pictures yet.
+    string templateRoot = Path.Combine(packCheckRoot, "Templates");
+    var template = IconPackTemplate.Create("My Pack", "Read me", templateRoot);
+    Require(template.Ok && template.Directory is { Length: > 0 }, "An icon pack template must be created.");
+    string templatePath = template.Directory!;
+    Require(Directory.Exists(Path.Combine(templatePath, "dock")) && File.Exists(Path.Combine(templatePath, "README.txt")),
+        "The template must contain a dock folder and a README.");
+    var templateManifest = JsonNode.Parse(File.ReadAllText(Path.Combine(templatePath, "pack.json")))?.AsObject();
+    Require(templateManifest is not null && templateManifest["schema"]?.GetValue<int>() == 1 && templateManifest["name"]?.GetValue<string>() == "My Pack" &&
+            templateManifest["version"]?.GetValue<string>() == "1.0.0" && templateManifest["icons"] is JsonArray { Count: 0 },
+        "The template manifest must have the schema, its name, its version and an empty icon list.");
+    Require(File.ReadAllText(Path.Combine(templatePath, "README.txt")) == "Read me", "The template README must hold the given text.");
+    var templateAgain = IconPackTemplate.Create("My Pack", "Read me", templateRoot);
+    Require(templateAgain.Ok && templateAgain.Directory != templatePath && Path.GetFileName(templateAgain.Directory) == "My Pack-2",
+        "A second template with the same name must get a unique folder.");
+    Require(!IconPackTemplate.Create("   ", "Read me", templateRoot).Ok, "An empty template name must be refused.");
+    Require(!IconPackTemplate.Create(new string('a', IconPackTemplate.MaxNameLength + 1), "Read me", templateRoot).Ok,
+        "A template name longer than the limit must be refused.");
+    var templateImport = IconPackInstaller.ImportFolder(templatePath, installRoot);
+    Require(!templateImport.Ok && templateImport.Error == "The icon pack has no pictures.",
+        "A template without pictures must still be refused by the importer as before.");
+}
+finally
+{
+    try { Directory.Delete(packCheckRoot, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+}
 
 static void ExpectThrows<TException>(Action action, string message) where TException : Exception
 {

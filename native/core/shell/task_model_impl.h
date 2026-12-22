@@ -50,9 +50,11 @@ struct TaskModel::Impl {
 
     HWND ui = nullptr;
     std::function<void()> onChanged;
+    std::function<void()> onEntryIcons;
     std::function<bool(const std::wstring&)> openExisting;
     std::function<void(HWND)> onFlash;
     std::function<void(HWND)> onForeground;
+    std::function<void(HWND, bool)> onWindowVisibility;
     bool comOwned = false;
     winrt::com_ptr<IVirtualDesktopManager> desktops;
     UINT shellHookMsg = 0, readyMsg = 0, restoreMsg = 0;
@@ -79,6 +81,9 @@ struct TaskModel::Impl {
     std::unordered_map<std::wstring, std::wstring> names;
     std::unordered_set<std::wstring> namesRequested;
     std::unordered_map<std::wstring, uint64_t> iconVersion;
+    std::vector<TaskTrayApp> trayApps;
+    std::unordered_set<std::wstring> trayExes, trayFamilies;
+    std::unordered_set<std::wstring> entryIconKeys;
     std::vector<PendingRestore> pendingRestores;
     ExplorerLaunchFocus explorerFocus;
     std::vector<PendingClose> pendingCloses;
@@ -113,6 +118,7 @@ struct TaskModel::Impl {
     int MatchPin(const detail::TaskWinInfo& info) const;
     void BindPinnedInstances();
     void ApplyHiddenAttention(std::vector<TaskItem>& out, const std::unordered_map<std::wstring, TaskMeta>& newMeta) const;
+    bool HasTrayIcon(const TaskItem& item, const TaskMeta& task) const;
     void FinalizeItemMetadata(std::vector<TaskItem>& result, const std::unordered_map<std::wstring, TaskMeta>& newMeta,
                               const std::unordered_map<std::wstring, std::wstring>& firstTitle);
     void SeedPinnedItems(std::vector<TaskItem>& out, std::unordered_map<std::wstring, TaskMeta>& newMeta, std::unordered_map<std::wstring, size_t>& at) const;
@@ -131,15 +137,21 @@ struct TaskModel::Impl {
     std::vector<TaskItem> Snapshot(bool all) const;
     void SetPins(const std::vector<PinnedApp>& list);
     void SetShowRunning(bool show);
+    void SetTrayApps(std::vector<TaskTrayApp> apps);
+    void SetIconPack(std::shared_ptr<IconPack> pack);
+    void ReloadIcons();
     IconImage Icon(const std::wstring& key, int px) const;
+    IconImage EntryIcon(const std::wstring& key, IconPackSlot slot, int px);
+    void SetOnEntryIconsChanged(std::function<void()> callback);
 
-    void Launch(const std::wstring& key);
+    void Launch(const std::wstring& key, bool newWindow);
     std::optional<detail::LaunchPlan> PlanFor(const std::wstring& key);
     void DeferActivate(HWND h);
     void ProcessPendingRestores();
     void EnqueuePendingClose(HWND window, DWORD pid, bool wasVisible, bool wasIconic);
     void ProcessPendingCloses();
     void Activate(const std::wstring& key, HMONITOR monitor);
+    void Toggle(HWND w, bool inFront); // one window: to the front, or down when it is there
     void FinishExplorerLaunch();
     std::vector<AppProcessIdentity> TerminationTargets(const std::wstring& key) const;
     std::wstring PinTarget(const std::wstring& key) const;

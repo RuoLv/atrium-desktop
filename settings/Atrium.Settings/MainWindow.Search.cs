@@ -74,6 +74,8 @@ public sealed partial class MainWindow
         for (int i = 0; i < pages.Length; i++)
         {
             Add(i, _mains[i], pages[i]);
+            // The page's own heading is not a row title: name it too, so "icon pack" finds the page.
+            if (i == IconPackPage && _iconPacksMain is { } iconPacks) Add(i, iconPacks, "Icon pack");
             if (i == 8) continue;
             Visit(i, _mains[i]);
             if (_sides[i] is { } side) Visit(i, side);

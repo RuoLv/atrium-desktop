@@ -70,12 +70,13 @@ std::unordered_map<const ControlCenter*, AudioIconCache>& AudioCaches()
     return map;
 }
 
-std::wstring AudioAppCacheKey(const AudioApp& a, int iconPx)
+std::wstring AudioAppCacheKey(const AudioApp& a, int iconPx, unsigned gen)
 {
-    return L"audio:" + a.key + L"|" + std::to_wstring(iconPx) + L"|" + std::to_wstring(a.icon.width) + L"x" + std::to_wstring(a.icon.height);
+    return L"audio:" + std::to_wstring(gen) + L":" + a.key + L"|" + std::to_wstring(iconPx) + L"|" + std::to_wstring(a.icon.width) + L"x" +
+           std::to_wstring(a.icon.height);
 }
 
-void PruneAudioIconCache(const ControlCenter* owner, Surface& surface, const std::vector<AudioApp>& apps, float scale)
+void PruneAudioIconCache(const ControlCenter* owner, Surface& surface, const std::vector<AudioApp>& apps, float scale, unsigned gen)
 {
     auto& caches = AudioCaches();
     if (caches.size() > 32)
@@ -89,7 +90,7 @@ void PruneAudioIconCache(const ControlCenter* owner, Surface& surface, const std
     std::unordered_set<std::wstring> live;
     for (const AudioApp& a : apps)
         if (!a.icon.Empty())
-            live.insert(AudioAppCacheKey(a, iconPx));
+            live.insert(AudioAppCacheKey(a, iconPx, gen));
     for (const std::wstring& k : entry.keys)
         if (!live.contains(k))
             surface.ForgetImage(k);
@@ -111,6 +112,8 @@ void ControlCenter::PaintPage(Canvas& c, const Theme& t, Page page)
         PaintWifi(c, t, card);
     else if (page == Page::Bluetooth)
         PaintBluetooth(c, t, card);
+    else if (page == Page::Vpn)
+        PaintVpn(c, t, card);
     else if (page == Page::Sound)
         PaintSound(c, t, card);
     else if (page == Page::Displays)
@@ -121,6 +124,29 @@ void ControlCenter::PaintPage(Canvas& c, const Theme& t, Page page)
         PaintNetwork(c, t, card);
     else
         PaintCast(c, t, card);
+}
+
+std::vector<ShapeDip> ControlCenter::InitialShapes(const RECT& r) const
+{
+    const float scale = std::max(PopupScale(r), 0.01f);
+    const float winH = r.bottom > r.top ? float(r.bottom - r.top) / scale : Size().height;
+    const float h = std::min(shownH_, winH);
+    const BarEdge edge = EdgeOf(bar_);
+    float top = edge == BarEdge::Top ? 0.f : winH - h;
+    if (Vertical(edge) && anchor_.bottom > anchor_.top) {
+        const float anchorY = (float(anchor_.top) + float(anchor_.bottom - anchor_.top) * 0.5f - float(r.top)) / scale;
+        top = std::clamp(anchorY - h * 0.5f, 0.f, std::max(0.f, winH - h));
+    }
+    const D2D1_RECT_F card = D2D1::RectF(0, top, kW, top + h);
+    if (page_ != Page::Main)
+        return {{card, radius_}};
+    std::vector<ShapeDip> shapes;
+    for (ShapeDip piece : MainShapes()) {
+        piece.rect.top += card.top;
+        piece.rect.bottom += card.top;
+        shapes.push_back(piece);
+    }
+    return shapes;
 }
 
 std::vector<ShapeDip> ControlCenter::BuildMorphShapes(D2D1_RECT_F card, float e) const
@@ -149,7 +175,7 @@ std::vector<ShapeDip> ControlCenter::BuildMorphShapes(D2D1_RECT_F card, float e)
 // into one (or come out of it) while one page fades into the other.
 void ControlCenter::Paint(Canvas& c)
 {
-    PruneAudioIconCache(this, surface_, apps_, c.scale);
+    PruneAudioIconCache(this, surface_, apps_, c.scale, audioIconGen_);
     const Theme& t = c.theme;
     const float winH = winH_ = WinH(c.scale);
     const float target = HeightOf(page_);
@@ -164,7 +190,13 @@ void ControlCenter::Paint(Canvas& c)
     if (he < 1 || e < 1)
         c.Continue();
     const bool morph = e < 1 && fromPage_ != page_ && (fromPage_ == Page::Main || page_ == Page::Main);
-    const D2D1_RECT_F card = EdgeOf(bar_) == BarEdge::Top ? D2D1::RectF(0, 0, kW, shownH_) : D2D1::RectF(0, winH - shownH_, kW, winH);
+    const BarEdge edge = EdgeOf(bar_);
+    float top = edge == BarEdge::Top ? 0.f : winH - shownH_;
+    if (Vertical(edge) && anchor_.bottom > anchor_.top) {
+        const float anchorY = (float(anchor_.top) + float(anchor_.bottom - anchor_.top) * 0.5f - float(surface_.Rect().top)) / std::max(c.scale, 0.01f);
+        top = std::clamp(anchorY - shownH_ * 0.5f, 0.f, std::max(0.f, winH - shownH_));
+    }
+    const D2D1_RECT_F card = D2D1::RectF(0, top, kW, top + shownH_);
     cardTop_ = card.top;
 
     std::vector<ShapeDip> shapes;
@@ -184,9 +216,11 @@ void ControlCenter::Paint(Canvas& c)
     c.Clip(card);
     if (morph) {
         // The old page goes quickly; the new one comes once it has.
-        c.BeginGroup(1 - motion::EaseOut(std::min(1.f, e / 0.4f)), 1, kW / 2, card.top, -float(pageDir_) * 18 * e, card.top);
-        PaintPage(c, t, fromPage_);
-        c.EndGroup();
+        if (const float out = 1 - motion::EaseOut(std::min(1.f, e / 0.4f)); out > 0.001f) {
+            c.BeginGroup(out, 1, kW / 2, card.top, -float(pageDir_) * 18 * e, card.top);
+            PaintPage(c, t, fromPage_);
+            c.EndGroup();
+        }
     }
     hits_.clear();
     const float in = morph ? motion::EaseOut(std::clamp((e - 0.18f) / 0.82f, 0.f, 1.f)) : e;
@@ -240,12 +274,13 @@ void ControlCenter::PaintMainConnections(Canvas& c, const Theme& t, D2D1_RECT_F 
     const bool wifiOn = radiosRead_ ? radios_.wifiOn : status_.wifi && status_.connected;
     row(0, L"wifi", std::nullopt, L"Wi-Fi", wifiSub, wifiOn, !radiosRead_ || radios_.wifiPresent);
     const int connected = int(std::count_if(devices_.begin(), devices_.end(), [](const BluetoothDevice& d) { return d.connected; }));
-    const std::wstring btSub = !radiosRead_       ? L"…" :
+    const bool btKnown = BluetoothKnown();
+    const std::wstring btSub = !btKnown           ? L"…" :
                                !radios_.btPresent ? Tr(L"Unavailable") :
                                !radios_.btOn      ? Tr(L"Off") :
                                connected          ? TrFormat(L"%d devices connected", connected) :
                                                     Tr(L"On");
-    row(1, L"bt", Icon::Bluetooth, Tr(L"Bluetooth"), btSub, radios_.btOn, radios_.btPresent);
+    row(1, L"bt", Icon::Bluetooth, Tr(L"Bluetooth"), btSub, radios_.btOn, !btKnown || radios_.btPresent);
 }
 
 void ControlCenter::PaintMainBattery(Canvas& c, const Theme& t, D2D1_RECT_F batt, float modR)
@@ -374,7 +409,7 @@ float ControlCenter::PaintHeader(Canvas& c, const Theme& t, D2D1_RECT_F card, co
     const D2D1_RECT_F sw = D2D1::RectF(card.right - design::kSpaceL - design::kControlSwitchWidth, cy - design::kControlSwitchHeight / 2,
                                        card.right - design::kSpaceL, cy + design::kControlSwitchHeight / 2);
     const kit::State ss = states_.Of(c, toggleId, hover_ == toggleId, pressed_ == toggleId);
-    kit::Switch(c, t, D2D1::Point2F(sw.left, sw.top), states_.Hover(c, toggleId + L"#on", on), ss);
+    kit::Switch(c, t, D2D1::Point2F(sw.left, sw.top), states_.Toggle(c, toggleId + L"#on", on), ss);
     hits_.push_back({sw, toggleId});
     return sw.left;
 }
@@ -496,8 +531,9 @@ void ControlCenter::PaintWifiOpen(Canvas& c, const Theme& t, const WifiNetwork& 
 void ControlCenter::PaintWifi(Canvas& c, const Theme& t, D2D1_RECT_F card)
 {
     const float w = card.right - card.left;
-    const float swLeft = PaintHeader(c, t, card, L"Wi-Fi", radios_.wifiOn, L"wifi");
-    if (radios_.wifiOn) {
+    const bool wifiOn = radiosRead_ ? radios_.wifiOn : status_.wifi && status_.connected;
+    const float swLeft = PaintHeader(c, t, card, L"Wi-Fi", wifiOn, L"wifi");
+    if (wifiOn) {
         const float d = design::kControlIconButtonSmall, cy = card.top + kHeader / 2;
         const D2D1_RECT_F rescan = D2D1::RectF(swLeft - 12 - d, cy - d / 2, swLeft - 12, cy + d / 2);
         const D2D1_POINT_2F centre = D2D1::Point2F((rescan.left + rescan.right) / 2, cy);
@@ -505,7 +541,7 @@ void ControlCenter::PaintWifi(Canvas& c, const Theme& t, D2D1_RECT_F card)
             kit::Activity(c, t, centre, design::kControlActivitySmall, pageMs_);
         } else {
             const kit::State rs = states_.Of(c, L"rescan", hover_ == L"rescan", pressed_ == L"rescan");
-            kit::IconButton(c, t, centre, d, Icon::RotateClockwise, kit::Style::Plain, rs);
+            kit::IconButton(c, t, centre, d, Icon::Refresh, kit::Style::Plain, rs);
             hits_.push_back({D2D1::RectF(rescan.left - 4, rescan.top - 4, rescan.right + 4, rescan.bottom + 4), L"rescan"});
         }
     }
@@ -529,13 +565,41 @@ void ControlCenter::PaintWifi(Canvas& c, const Theme& t, D2D1_RECT_F card)
     Link(c, t, L"netlist", Tr(L"More Wi-Fi networks"), w / 2 + 28, w - kPad + 4, y, 2);
 }
 
+void ControlCenter::PaintBluetoothOpen(Canvas& c, const Theme& t, const BluetoothDevice& d, D2D1_RECT_F room)
+{
+    float y = room.top;
+    const auto busy = btBusy_.find(d.name);
+    if (!btError_.empty() && btFailed_ == d.name) {
+        c.Text(btError_, D2D1::RectF(room.left + 14, y - 2, room.right - 12, y + 18), design::kTypeFootnote, kit::Red(t), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        y += 20;
+    }
+    const float cy = y + kRowH / 2, right = room.right - 12;
+    if (busy != btBusy_.end()) {
+        const wchar_t* label = busy->second.op == BluetoothOp::Connect    ? Tr(L"Connecting…") :
+                               busy->second.op == BluetoothOp::Disconnect ? Tr(L"Disconnecting…") :
+                                                                            Tr(L"Forgetting…");
+        kit::ActivityLabel(c, t, D2D1::RectF(room.left + 14, y, right, y + kRowH), label, pageMs_);
+    } else if (d.connected) {
+        Button(c, t, L"b:forget", Tr(L"Forget"), Button(c, t, L"b:disconnect", Tr(L"Disconnect"), right, cy, true) - 8, cy, false);
+    } else if (d.audio) {
+        Button(c, t, L"b:forget", Tr(L"Forget"), Button(c, t, L"b:connect", Tr(L"Connect"), right, cy, true) - 8, cy, false);
+    } else {
+        Button(c, t, L"b:forget", Tr(L"Forget"), Button(c, t, L"b:settings", Tr(L"Settings…"), right, cy, true) - 8, cy, false);
+    }
+    hits_.push_back({room, L"b:panel"});
+}
+
 void ControlCenter::PaintBluetoothRow(Canvas& c, const Theme& t, const BluetoothDevice& d, int i, float w, float y)
 {
     const D2D1_RECT_F row = D2D1::RectF(kPad - 4, y + 2, w - kPad + 4, y + kRowH - 2);
     const std::wstring id = L"bt:" + std::to_wstring(i);
+    const bool open = d.name == btOpen_;
+    const float openH = open ? BtOpenH() : 0;
+    if (open) // the row and what opened under it on one plate
+        kit::Card(c, t, D2D1::RectF(row.left, row.top, row.right, y + kRowH + openH - 2), design::kRadiusL);
     static constexpr std::pair<BluetoothKind, Icon> kIcons[] = {
         {BluetoothKind::Headset, Icon::Headphones},     {BluetoothKind::Keyboard, Icon::Keyboard},  {BluetoothKind::Mouse, Icon::Mouse},
-        {BluetoothKind::Gamepad, Icon::DeviceGamepad2}, {BluetoothKind::Phone, Icon::DeviceMobile}, {BluetoothKind::Pen, Icon::Pencil},
+        {BluetoothKind::Gamepad, Icon::DeviceGamepad2}, {BluetoothKind::Phone, Icon::DeviceMobile}, {BluetoothKind::Pen, Icon::Ballpen},
     };
     const auto* icon = std::ranges::find_if(kIcons, [&](const auto& g) { return g.first == d.kind; });
     kit::State s = states_.Of(c, id, hover_ == id, pressed_ == id);
@@ -544,42 +608,48 @@ void ControlCenter::PaintBluetoothRow(Canvas& c, const Theme& t, const Bluetooth
     const float cy = (row.top + row.bottom) / 2, tx = parts.lead.right + design::kControlRowTextGap, right = parts.trailRight;
     const std::wstring name = private_ ? TrFormat(L"Bluetooth device %d", i + 1) : d.name;
     const auto busy = btBusy_.find(d.name);
-    const std::wstring state = busy != btBusy_.end() ? (busy->second.first ? Tr(L"Connecting…") : Tr(L"Disconnecting…")) :
-                               btFailed_ == d.name   ? Tr(L"Couldn't connect") :
-                               !d.connected          ? Tr(L"Not connected") :
-                               d.battery >= 0        ? TrFormat(L"Connected · %d%%", d.battery) :
-                                                       Tr(L"Connected");
+    const bool isBusy = busy != btBusy_.end();
+    const std::wstring state = isBusy                                            ? (busy->second.op == BluetoothOp::Connect    ? Tr(L"Connecting…") :
+                                                                                    busy->second.op == BluetoothOp::Disconnect ? Tr(L"Disconnecting…") :
+                                                                                                                                 Tr(L"Forgetting…")) :
+                               !open && btFailed_ == d.name && !btError_.empty() ? btError_ :
+                               !d.connected                                      ? Tr(L"Not connected") :
+                               d.battery >= 0                                    ? TrFormat(L"Connected · %d%%", d.battery) :
+                                                                                   Tr(L"Connected");
+    const bool showHint = !open && !isBusy && !d.connected && d.audio && s.hover > 0.05f;
+    const float textRight = isBusy && !open ? right - design::kControlActivitySmall - design::kSpaceS : showHint ? right - 84 : right;
     const bool halo = c.halo;
     if (d.connected)
         c.halo = false;
-    c.Text(name, D2D1::RectF(tx, cy - 17, right - 90, cy + 1), design::kTypeBody, d.connected ? t.accentText : t.text,
+    c.Text(name, D2D1::RectF(tx, cy - 17, textRight, cy + 1), design::kTypeBody, d.connected ? t.accentText : t.text,
            d.connected ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
-    c.Text(state, D2D1::RectF(tx, cy, right - 90, cy + 16), design::kTypeCaption, d.connected ? t.accentText : t.subtext);
-    // Audio devices connect and disconnect here; the rest show Settings' page for them.
-    if (s.hover > 0.05f && busy == btBusy_.end()) {
-        const std::wstring action = !d.audio ? Tr(L"Settings…") : d.connected ? Tr(L"Disconnect") : Tr(L"Connect");
-        const float bw = kit::ButtonWidth(c, action, std::nullopt, true, kit::Style::Tinted), bh = design::kControlButtonHeightSmall;
-        const D2D1_RECT_F b = D2D1::RectF(right - bw, cy - bh / 2, right, cy + bh / 2);
-        c.BeginGroup(s.hover, 1, (b.left + b.right) / 2, cy);
-        kit::Button(c, t, b, action, std::nullopt, kit::Style::Tinted, kit::State{0.f, s.press});
-        c.EndGroup();
+    c.Text(state, D2D1::RectF(tx, cy, textRight, cy + 16), design::kTypeCaption, d.connected ? t.accentText : t.subtext);
+    if (isBusy && !open) {
+        kit::Activity(c, t, D2D1::Point2F(right - design::kControlActivitySmall / 2, cy), design::kControlActivitySmall, pageMs_);
+    } else if (showHint) {
+        c.Text(Tr(L"Connect"), D2D1::RectF(right - 84, row.top, right, row.bottom), design::kTypeFootnote, Alpha(t.subtext, s.hover), DWRITE_FONT_WEIGHT_NORMAL,
+               2);
     }
     c.halo = halo;
     hits_.push_back({row, id});
+    if (open)
+        PaintBluetoothOpen(c, t, d, D2D1::RectF(row.left, y + kRowH - 2, row.right, y + kRowH - 2 + openH));
 }
 
 void ControlCenter::PaintBluetooth(Canvas& c, const Theme& t, D2D1_RECT_F card)
 {
     const float w = card.right - card.left;
+    const bool btKnown = BluetoothKnown();
     PaintHeader(c, t, card, Tr(L"Bluetooth"), radios_.btOn, L"bt");
     float y = card.top + kHeader;
     auto empty = [&](const wchar_t* text) {
         kit::EmptyState(c, t, D2D1::RectF(0, y, w, y + kRowH), {std::nullopt, text});
         y += kRowH;
     };
-    if (radiosRead_ && !radios_.btPresent)
+    const bool on = !btKnown || radios_.btOn;
+    if (btKnown && !radios_.btPresent)
         empty(Tr(L"This PC has no Bluetooth"));
-    else if (!radios_.btOn)
+    else if (!on)
         empty(Tr(L"Bluetooth is off"));
     else if (devices_.empty()) {
         if (devicesRead_)
@@ -589,14 +659,92 @@ void ControlCenter::PaintBluetooth(Canvas& c, const Theme& t, D2D1_RECT_F card)
             y += kRowH;
         }
     }
-    const int rows = std::clamp(int((card.bottom - y - kFooter - 6) / kRowH), 1, kListRows);
+    const float openH = on ? BtOpenH() : 0.f;
+    const int rows = std::clamp(int((card.bottom - y - openH - kFooter - 6) / kRowH), 1, kListRows);
     const auto connected = std::ranges::find_if(devices_, [](const BluetoothDevice& d) { return d.connected; });
-    y = PaintList(c, t, List::Bluetooth, y, radios_.btOn ? int(devices_.size()) : 0, kRowH, rows,
-                  connected == devices_.end() ? -1 : int(connected - devices_.begin()),
-                  [&](int i, float ry) { PaintBluetoothRow(c, t, devices_[size_t(i)], i, w, ry); });
+    const auto open = std::ranges::find_if(devices_, [&](const BluetoothDevice& d) { return d.name == btOpen_; });
+    const int grown = open == devices_.end() || openH <= 0 ? -1 : int(open - devices_.begin());
+    y = PaintList(
+        c, t, List::Bluetooth, y, on ? int(devices_.size()) : 0, kRowH, rows, connected == devices_.end() ? -1 : int(connected - devices_.begin()),
+        [&](int i, float ry) { PaintBluetoothRow(c, t, devices_[size_t(i)], i, w, ry); }, grown, openH);
     c.Line(kPad + 4, y + 2, w - kPad - 4, y + 2, t.divider);
     Link(c, t, L"btadd", Tr(L"Add device"), kPad - 4, w / 2 - 30, y, 0);
     Link(c, t, L"btsettings", Tr(L"Bluetooth & devices settings"), w / 2 - 22, w - kPad + 4, y, 2);
+}
+
+namespace {
+
+std::wstring VpnFailureText(VpnFailure failure)
+{
+    switch (failure) {
+    case VpnFailure::Auth: return Tr(L"Wrong user name or password");
+    case VpnFailure::ServerUnreachable: return Tr(L"Server not reachable");
+    case VpnFailure::NoCredentials: return Tr(L"No saved credentials — Windows will ask");
+    case VpnFailure::Other: return Tr(L"Couldn't connect");
+    case VpnFailure::None: return {};
+    }
+    return Tr(L"Couldn't connect");
+}
+
+} // namespace
+
+// One VPN connection from the phonebook: its name and state; hovering offers the other of connecting
+// and hanging up, while it is on its way nothing is offered (VpnOp takes one at a time).
+void ControlCenter::PaintVpnRow(Canvas& c, const Theme& t, const VpnEntry& v, int i, float w, float y)
+{
+    const D2D1_RECT_F row = D2D1::RectF(kPad - 4, y + 2, w - kPad + 4, y + kRowH - 2);
+    const std::wstring id = L"vpn:" + std::to_wstring(i);
+    const bool busy = vpnBusy_ == v.name;
+    kit::State s = states_.Of(c, id, hover_ == id, pressed_ == id);
+    s.selected = v.connected;
+    const kit::RowParts parts = kit::Row(c, t, row, (row.bottom - row.top) / 2, {Icon::Vpn, {}, {}}, s);
+    const float cy = (row.top + row.bottom) / 2, tx = parts.lead.right + design::kControlRowTextGap, right = parts.trailRight;
+    const std::wstring state = busy                 ? (vpnBusyConnect_ ? Tr(L"Connecting…") : Tr(L"Disconnecting…")) :
+                               v.connected          ? Tr(L"Connected") :
+                               vpnFailed_ == v.name ? VpnFailureText(vpnFailure_) :
+                                                      Tr(L"Not connected");
+    const bool showAction = s.hover > 0.05f && !busy;
+    const std::wstring action = showAction ? (v.connected ? Tr(L"Disconnect") : Tr(L"Connect")) : std::wstring{};
+    const float bw = showAction ? kit::ButtonWidth(c, action, std::nullopt, true, kit::Style::Tinted) : 0.f;
+    const float textRight = showAction ? right - bw - design::kSpaceS : right;
+    const bool halo = c.halo;
+    if (v.connected)
+        c.halo = false;
+    const std::wstring name = private_ ? TrFormat(L"VPN connection %d", i + 1) : v.name;
+    c.Text(name, D2D1::RectF(tx, cy - 17, textRight, cy + 1), design::kTypeBody, v.connected ? t.accentText : t.text,
+           v.connected ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL);
+    c.Text(state, D2D1::RectF(tx, cy, textRight, cy + 16), design::kTypeCaption, v.connected ? t.accentText : t.subtext);
+    if (showAction) {
+        const float bh = design::kControlButtonHeightSmall;
+        const D2D1_RECT_F b = D2D1::RectF(right - bw, cy - bh / 2, right, cy + bh / 2);
+        c.BeginGroup(s.hover, 1, (b.left + b.right) / 2, cy);
+        kit::Button(c, t, b, action, std::nullopt, kit::Style::Tinted, kit::State{0.f, s.press});
+        c.EndGroup();
+    }
+    c.halo = halo;
+    hits_.push_back({row, id});
+}
+
+void ControlCenter::PaintVpn(Canvas& c, const Theme& t, D2D1_RECT_F card)
+{
+    const float w = card.right - card.left;
+    PaintHeader(c, t, card, Tr(L"VPN"), false, L"");
+    float y = card.top + kHeader;
+    if (vpns_.empty()) {
+        if (vpnRead_) {
+            kit::EmptyState(c, t, D2D1::RectF(0, y, w, y + kVpnEmptyH),
+                            {Icon::Vpn, Tr(L"No VPN connections"), Tr(L"Only VPNs added in Windows Settings appear here.")});
+            y += kVpnEmptyH;
+        } else {
+            kit::ActivityLabel(c, t, D2D1::RectF(0, y, w, y + kRowH), Tr(L"Reading…"), pageMs_);
+            y += kRowH;
+        }
+    } else {
+        const int rows = std::clamp(int((card.bottom - y - kFooter - 6) / kRowH), 1, kListRows);
+        y = PaintList(c, t, List::Vpn, y, int(vpns_.size()), kRowH, rows, -1, [&](int i, float ry) { PaintVpnRow(c, t, vpns_[size_t(i)], i, w, ry); });
+    }
+    c.Line(kPad + 4, y + 2, w - kPad - 4, y + 2, t.divider);
+    Link(c, t, L"vpnsettings", Tr(L"VPN settings"), kPad - 4, w - kPad + 4, y, 1);
 }
 
 void ControlCenter::Link(Canvas& c, const Theme& t, const std::wstring& id, const std::wstring& label, float left, float right, float y, int align)
@@ -645,7 +793,7 @@ void ControlCenter::PaintSoundAppRow(Canvas& c, const Theme& t, const AudioApp& 
     const kit::State ms = states_.Of(c, mid, hover_ == mid, pressed_ == mid);
     c.Fill(mutePlate, design::kRadiusS, kit::Plate(t, ms));
     if (!a.icon.Empty())
-        c.Image(AudioAppCacheKey(a, int(std::lround(26.f * c.scale))), a.icon, icon, kit::DisabledContent(a.muted));
+        c.Image(AudioAppCacheKey(a, int(std::lround(26.f * c.scale)), audioIconGen_), a.icon, icon, kit::DisabledContent(a.muted));
     else
         c.Icon(a.key == L"#system" ? Icon::DeviceSpeaker : Icon::AppWindow, icon, kIconSm, a.muted ? t.faint : t.text);
     if (a.muted) {
@@ -708,7 +856,7 @@ void ControlCenter::PaintDisplays(Canvas& c, const Theme& t, D2D1_RECT_F card)
         kit::Activity(c, t, centre, design::kControlActivitySmall, pageMs_);
     } else {
         const kit::State rs = states_.Of(c, L"disprefresh", hover_ == L"disprefresh", pressed_ == L"disprefresh");
-        kit::IconButton(c, t, centre, d, Icon::RotateClockwise, kit::Style::Plain, rs);
+        kit::IconButton(c, t, centre, d, Icon::Refresh, kit::Style::Plain, rs);
         hits_.push_back({D2D1::RectF(rescan.left - 4, rescan.top - 4, rescan.right + 4, rescan.bottom + 4), L"disprefresh"});
     }
 
@@ -851,7 +999,7 @@ void ControlCenter::PaintCast(Canvas& c, const Theme& t, D2D1_RECT_F card)
         kit::Activity(c, t, centre, design::kControlActivitySmall, pageMs_);
     } else {
         const kit::State rs = states_.Of(c, L"castscan", hover_ == L"castscan", pressed_ == L"castscan");
-        kit::IconButton(c, t, centre, d, Icon::RotateClockwise, kit::Style::Plain, rs);
+        kit::IconButton(c, t, centre, d, Icon::Refresh, kit::Style::Plain, rs);
         hits_.push_back({D2D1::RectF(rescan.left - 4, rescan.top - 4, rescan.right + 4, rescan.bottom + 4), L"castscan"});
     }
 

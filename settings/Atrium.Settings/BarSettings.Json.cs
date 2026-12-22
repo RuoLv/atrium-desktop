@@ -46,6 +46,7 @@ internal sealed partial class BarSettings
             ["showDesktop"] = ShowDesktop,
             ["autoWidth"] = AutoWidth,
             ["showRunning"] = ShowRunning,
+            ["barCombine"] = BarCombine,
             ["launchpad"] = Launchpad,
             ["showLaunchpad"] = ShowLaunchpad,
             ["launchpadMaterial"] = LaunchpadMaterial,
@@ -54,7 +55,19 @@ internal sealed partial class BarSettings
             ["launchpadHideLabels"] = LaunchpadHideLabels,
             ["spotlight"] = Spotlight,
             ["showSpotlight"] = ShowSpotlight,
+            ["spotlightWsl"] = SpotlightWsl,
             ["spotlightShortcut"] = SpotlightShortcut,
+            ["sidebar"] = Sidebar,
+            ["sidebarOnLeft"] = SidebarOnLeft,
+            ["sidebarClipboard"] = SidebarClipboard,
+            ["sidebarRecent"] = SidebarRecent,
+            ["sidebarShelf"] = SidebarShelf,
+            ["sidebarShortcut"] = SidebarShortcut,
+            ["sidebarClipboardSource"] = SidebarClipboardSource,
+            ["sidebarClipboardLimit"] = SidebarClipboardLimit,
+            ["sidebarClipboardPaused"] = SidebarClipboardPaused,
+            ["sidebarRecentLimit"] = SidebarRecentLimit,
+            ["iconPack"] = IconPack,
             ["showNowPlaying"] = ShowNowPlaying,
             ["nowPlayingShowPaused"] = NowPlayingShowPaused,
             ["nowPlayingMotion"] = NowPlayingMotion,
@@ -73,6 +86,9 @@ internal sealed partial class BarSettings
             ["barEdge"] = BarEdge,
             ["statusStyle"] = StatusStyle,
             ["menuBar"] = MenuBar,
+            ["menuBarAutoHide"] = MenuBarAutoHide,
+            ["menuBarDodge"] = MenuBarDodge,
+            ["menuBarFullscreenHide"] = MenuBarFullscreenHide,
             ["menuBarMonochrome"] = MenuBarMonochrome,
             ["menuBarStyle"] = MenuBarStyle,
             ["dockDisplayMode"] = DockDisplayMode,
@@ -172,6 +188,7 @@ internal sealed partial class BarSettings
             o["startIcon"] = StartIcon;
         if (Pins != null) o["pins"] = PinsJson(Pins);
         o["menuBarApps"] = PinsJson(MenuBarApps);
+        o["menuBarAppsRunningOnly"] = MenuBarAppsRunningOnly;
         // Every surface's key, null while it takes the global material (a patch then says so too).
         for (int i = 1; i < MaterialKeys.Length; i++)
             o[MaterialKeys[i]!] = Materials[i] is { } m ? MaterialJson(m) : null;
@@ -304,6 +321,7 @@ internal sealed partial class BarSettings
         s.ShowDesktop = Flag("showDesktop", f.ShowDesktop);
         s.AutoWidth = Flag("autoWidth", f.AutoWidth);
         s.ShowRunning = Flag("showRunning", f.ShowRunning);
+        s.BarCombine = Flag("barCombine", f.BarCombine);
         s.NotifyTimeout = Math.Clamp(Num("notifyTimeout", f.NotifyTimeout), 3, 30);
         s.NotifyAlways = Flag("notifyAlways", f.NotifyAlways);
         s.NotifyHideBody = Flag("notifyHideBody", f.NotifyHideBody);
@@ -405,6 +423,10 @@ internal sealed partial class BarSettings
         string statusStyle = Str("statusStyle", f.StatusStyle);
         s.StatusStyle = statusStyle == "icons" ? "icons" : "ring";
         s.MenuBar = Flag("menuBar", f.MenuBar);
+        string menuBarAutoHide = Str("menuBarAutoHide", f.MenuBarAutoHide);
+        s.MenuBarAutoHide = menuBarAutoHide is "fullscreen" or "always" ? menuBarAutoHide : "never";
+        s.MenuBarDodge = Flag("menuBarDodge", f.MenuBarDodge);
+        s.MenuBarFullscreenHide = Flag("menuBarFullscreenHide", f.MenuBarFullscreenHide);
         s.MenuBarMonochrome = Flag("menuBarMonochrome", f.MenuBarMonochrome);
         string menuBarStyle = Str("menuBarStyle", f.MenuBarStyle);
         s.MenuBarStyle = menuBarStyle is "dark" or "transparent" or "system" ? menuBarStyle : "light";
@@ -427,6 +449,7 @@ internal sealed partial class BarSettings
         if (s.Pins is { Count: > 64 }) s.Pins.RemoveRange(64, s.Pins.Count - 64);
         s.MenuBarApps = o?["menuBarApps"] is JsonArray menuApps ? ReadPins(menuApps) : [.. f.MenuBarApps];
         if (s.MenuBarApps.Count > MaxMenuBarApps) s.MenuBarApps.RemoveRange(MaxMenuBarApps, s.MenuBarApps.Count - MaxMenuBarApps);
+        s.MenuBarAppsRunningOnly = Flag("menuBarAppsRunningOnly", f.MenuBarAppsRunningOnly);
         s.Clamp();
         return s;
     }
@@ -509,7 +532,21 @@ internal sealed partial class BarSettings
         s.LaunchpadHideLabels = Flag("launchpadHideLabels", f.LaunchpadHideLabels);
         s.Spotlight = Flag("spotlight", f.Spotlight);
         s.ShowSpotlight = Flag("showSpotlight", f.ShowSpotlight);
+        s.SpotlightWsl = Flag("spotlightWsl", f.SpotlightWsl);
         s.SpotlightShortcut = Str("spotlightShortcut", f.SpotlightShortcut) switch { "ctrl+space" => "ctrl+space", "off" => "off", _ => "alt+space" };
+        s.Sidebar = Flag("sidebar", f.Sidebar);
+        s.SidebarOnLeft = Flag("sidebarOnLeft", f.SidebarOnLeft);
+        s.SidebarClipboard = Flag("sidebarClipboard", f.SidebarClipboard);
+        s.SidebarRecent = Flag("sidebarRecent", f.SidebarRecent);
+        s.SidebarShelf = Flag("sidebarShelf", f.SidebarShelf);
+        s.SidebarShortcut = Str("sidebarShortcut", f.SidebarShortcut) switch { "alt+v" => "alt+v", "off" => "off", _ => "ctrl+alt+v" };
+        s.SidebarClipboardSource = Str("sidebarClipboardSource", f.SidebarClipboardSource) == "atrium" ? "atrium" : "system";
+        s.SidebarClipboardLimit = Str("sidebarClipboardLimit", f.SidebarClipboardLimit) switch { "100" => "100", "500" => "500", "1000" => "1000", _ => "200" };
+        s.SidebarClipboardPaused = Flag("sidebarClipboardPaused", f.SidebarClipboardPaused);
+        s.SidebarRecentLimit = Str("sidebarRecentLimit", f.SidebarRecentLimit) switch { "50" => "50", "200" => "200", _ => "100" };
+        // A pack id is a folder under Icons: trimmed, never a path of its own.
+        s.IconPack = Str("iconPack", f.IconPack).Trim(' ', '\t', '\r', '\n', '\v', '\f') is { Length: > 0 and <= 64 } pack &&
+                     pack[0] != '.' && !pack.Any(ch => ch is < ' ' or '\\' or '/' or ':') ? pack : "";
         s.ShowNowPlaying = Flag("showNowPlaying", f.ShowNowPlaying);
         s.NowPlayingShowPaused = Flag("nowPlayingShowPaused", f.NowPlayingShowPaused);
         string motion = Str("nowPlayingMotion", f.NowPlayingMotion);

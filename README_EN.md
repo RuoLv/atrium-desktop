@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>Download</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#features"><b>Features</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#getting-started"><b>Getting started</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README.md"><b>简体中文</b></a><br>
-  <a href="docs/DESIGN_EN.md">Design Guidelines</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/DESIGN.md">设计规范</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS_EN.md">Control Library</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS.md">控件库</a>
+  <a href="https://github.com/wynter-yaxley/atrium-desktop/releases/latest"><b>Download</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#features"><b>Features</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#getting-started"><b>Getting started</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/FAQ_EN.md"><b>FAQ</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="README.md"><b>简体中文</b></a><br>
+  <a href="docs/DESIGN_EN.md">Design Guidelines</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/DESIGN.md">设计规范</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS_EN.md">Control Library</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/CONTROLS.md">控件库</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/ICONS_EN.md">Icon Library</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="docs/ICONS.md">图标库</a>
 </p>
 
 <p align="center">
@@ -110,6 +110,12 @@ Out of the box, Spotlight searches your own folders (desktop, documents, downloa
 - **Precise**: Everything-style terms work too: `ext:pdf` by extension, `size:>10mb` by size, `dm:7d` by date modified, `folder:` / `file:` for only one kind, `-word` to exclude, `*` wildcards, and a term with `\` matches the path.
 - **Safe**: the service runs as `LocalSystem` from `%ProgramFiles%\Atrium\Indexer` and answers only on the local named pipe `\\.\pipe\AtriumIndexer`, refusing remote clients. Every query is filtered for the user asking, so other users' personal folders stay out of the results, and Atrium checks that it is really talking to the system service. Turning Enhanced search off in Settings, or uninstalling Atrium, removes the service.
 
+#### Search WSL files
+
+Spotlight includes Windows files and the home folders of running WSL distributions by default, with or without Enhanced search. In the **Files** scope, **All · Windows · WSL** filter chips appear below the search field to narrow the file source; from any scope you can also type `wsl: report ext:pdf` to search only WSL by name and type, or `wsl: /home/alice/projects/` to search by path. Type `wsl:` alone to list available home folders. Press Enter to open a result or Ctrl + Enter to reveal it in File Explorer. Turn off **Search WSL files** under Settings → Spotlight and Atrium stops reading WSL entirely, `wsl:` included. The switch is hidden when WSL is not installed.
+
+Atrium reads the current user's Linux home folders on demand and caches names and metadata in memory for 30 seconds. The next search after that refreshes the list. Distributions need GNU `find` and `realpath`. The scan skips stopped distributions, Docker and Rancher internal distributions, hidden directories, `node_modules`, `__pycache__`, symbolic links and other mounted filesystems. Search terms stay in Atrium and WSL paths stay out of the Windows indexing service.
+
 ### Start menu
 
 <p align="center">
@@ -138,6 +144,10 @@ A Launchpad entry sits next to the start button. As on macOS, it lists every app
 - Just start typing to search; the grid narrows with every letter.
 - Hold and drag an app to rearrange; a right-click shows the same menu as on the bar.
 - Show it as a window or across the whole screen, in the bar's glass or a darker tint.
+
+### Icon packs
+
+Bring your own icons: import a `.zip` icon pack or a folder of pictures named after your apps, and the app icons on the taskbar, in the start menu, in Launchpad and in Spotlight change together; kept apps on the menu bar, the source app icon on notification cards and the small app icons in the control centre's sound page (per-app volume) can come from the pack too; the taskbar's own entries (start, Launchpad, Spotlight, tray, notifications, file stacks) can be replaced the same way. The "App icons" page in Settings previews, switches and removes the active pack, and returns to Windows' icons at any time. A pack may describe each app and entry in its `pack.json`, or name its pictures after the apps and need no manifest at all; entries drawn live, file and folder icons, tray icons, Atrium's own notification icon and album artwork are not affected. See [docs/ICON-PACKS.md](docs/ICON-PACKS.md).
 
 ### File Stacks
 
@@ -268,10 +278,12 @@ Every surface shares one design language, and every value has one source:
 
 - **Design guidelines**: [docs/DESIGN_EN.md](docs/DESIGN_EN.md). Grid, type, colour, material, layers, shape, icons, motion, states and the rules for each component.
 - **Control library**: [docs/CONTROLS_EN.md](docs/CONTROLS_EN.md). The structure, sizes and states of each control; the native interface and the settings app implement the same definitions.
-- **Icons**: [assets/icons](assets/icons). SVG masters maintained by Atrium, with no icon fonts; the grid, strokes and icon boxes are in [the guidelines, §7](docs/DESIGN_EN.md#7-icons).
+- **Icon library**: [docs/ICONS_EN.md](docs/ICONS_EN.md). How icons are drawn: grid and keylines, stroke, colour, names, and the table that gives each meaning one icon; the masters are SVGs maintained by Atrium in [assets/icons](assets/icons), with no icon fonts.
 - **Design tokens**: [docs/design-tokens.json](docs/design-tokens.json). The constants of both the native core and the settings app are generated from it.
 
 The Design language page in the settings app shows these rules live.
+
+<p align="center"><img src="docs/images/icons.svg" alt="Atrium's icons" width="720"></p>
 
 ## Contributing
 

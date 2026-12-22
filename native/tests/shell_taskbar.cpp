@@ -47,6 +47,33 @@ int RunResponsiveProbe(bool pump, UINT timeoutMs, ULONGLONG& elapsedMs)
     return ok ? 1 : 0;
 }
 
+TEST(ShellTaskbarTest, KeepWindowSurvivesRegionResetAndRestoresOnlyItsOwnLayer)
+{
+    const HWND w = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP, -100, -100, 8, 8, nullptr, nullptr, nullptr, nullptr);
+    ASSERT_NE(w, nullptr);
+    const LONG_PTR original = GetWindowLongPtrW(w, GWL_EXSTYLE);
+    atrium::ClearTaskbar(w);
+    EXPECT_TRUE(atrium::IsCleared(w));
+    SetWindowRgn(w, nullptr, FALSE); // Explorer moving the taskbar
+    BYTE alpha = 255;
+    DWORD flags = 0;
+    EXPECT_TRUE(GetLayeredWindowAttributes(w, nullptr, &alpha, &flags));
+    EXPECT_EQ(alpha, 0);
+    EXPECT_NE(flags & LWA_ALPHA, 0u);
+    atrium::ShowTaskbar(w);
+    EXPECT_EQ(GetWindowLongPtrW(w, GWL_EXSTYLE), original);
+    EXPECT_EQ(GetPropW(w, atrium::kTaskbarLayer), nullptr);
+
+    SetWindowLongPtrW(w, GWL_EXSTYLE, original | WS_EX_LAYERED);
+    EXPECT_TRUE(SetLayeredWindowAttributes(w, 0, 128, LWA_ALPHA));
+    atrium::ClearTaskbar(w);
+    atrium::ShowTaskbar(w);
+    EXPECT_FALSE(atrium::IsCleared(w));
+    EXPECT_TRUE(GetLayeredWindowAttributes(w, nullptr, &alpha, &flags));
+    EXPECT_EQ(alpha, 128);
+    DestroyWindow(w);
+}
+
 TEST(ShellTaskbarTest, WindowResponsiveAndIconicSet)
 {
     ULONGLONG elapsed = 0;
@@ -210,6 +237,17 @@ TEST(ShellTaskbarTest, ModalRestoreAndActivation)
     EXPECT_EQ(SelectActivationTarget(owner, true, {modal, true, true}, {popup, true, false}), owner) << "shell_taskbar SelectActivationTarget check failed";
 }
 
+TEST(ShellTaskbarTest, PinnedIdentitySurvivesWindowAndVersionChanges)
+{
+    EXPECT_TRUE(atrium::UsePinnedIdentity(L"C:\\Chrome\\chrome.exe", false));
+    EXPECT_FALSE(atrium::UsePinnedIdentity(L"C:\\Chrome\\chrome.exe", true));
+    EXPECT_TRUE(atrium::UsePinnedIdentity(L"C:\\Windows\\explorer.exe", false));
+    const std::wstring old = L"C:\\Apps\\Discord\\app-1.0.1\\Discord.exe";
+    EXPECT_TRUE(atrium::PinMatchesSubdirLauncherExe(old, L"C:\\Apps\\Discord\\app-1.0.2\\Discord.exe"));
+    EXPECT_FALSE(atrium::PinMatchesSubdirLauncherExe(old, L"D:\\Apps\\Discord\\app-1.0.2\\Discord.exe"));
+    EXPECT_FALSE(atrium::PinMatchesSubdirLauncherExe(old, L"C:\\Apps\\Discord\\app-1.0.2\\helper.exe"));
+}
+
 TEST(ShellTaskbarTest, WebAppAndLauncherMatching)
 {
     std::wstring exe, args;
@@ -344,6 +382,13 @@ TEST(ShellTaskbarTest, WebAppAndLauncherMatching)
     EXPECT_EQ(legacyRelaunchPlan->file, L"C:\\Chrome\\chrome_proxy.exe") << "shell_taskbar legacy PWA BuildLaunchPlan fallback failed";
     EXPECT_EQ(legacyRelaunchPlan->args, L"--profile-directory=Default --app-id=hnpfj") << "shell_taskbar legacy PWA BuildLaunchPlan fallback failed";
 
+    const atrium::PinnedApp place{L"This PC", {}, {}, L"shell:MyComputerFolder"};
+    const auto placePlan = atrium::detail::BuildLaunchPlan(&place, {}, {}, place.aumid);
+    if (!placePlan) {
+        ADD_FAILURE() << "a saved shell place needs a launch plan";
+        return;
+    }
+    EXPECT_EQ(placePlan->file, place.aumid);
     const auto legacyAppsFolderPlan = atrium::detail::BuildLaunchPlan(&legacyBrokenPin, {}, {}, L"chrome._crx_hnpfj");
     if (!legacyAppsFolderPlan) {
         ADD_FAILURE() << "shell_taskbar legacy PWA BuildLaunchPlan fallback failed";
@@ -533,6 +578,20 @@ TEST(ShellTaskbarTest, TaskReidentifyPolicyBoundedBackoff)
     EXPECT_FALSE(policy.Due(now + 100000)) << "stops retrying once exhausted";
 }
 
+TEST(ShellTaskbarTest, IconSourceRequiresTheScannedWindowOwner)
+{
+    const HWND hwnd = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    ASSERT_NE(hwnd, nullptr);
+    atrium::detail::TaskIconSource source;
+    source.windows = {{hwnd, GetCurrentProcessId()}};
+    EXPECT_TRUE(source.windows.front().StillOwned());
+    const auto signature = source.Signature();
+    ++source.windows.front().pid;
+    EXPECT_FALSE(source.windows.front().StillOwned());
+    EXPECT_NE(source.Signature(), signature);
+    DestroyWindow(hwnd);
+}
+
 TEST(ShellTaskbarTest, IconWorkerRetainsImprovedSourceWhileInFlight)
 {
     std::mutex mu;
@@ -560,7 +619,7 @@ TEST(ShellTaskbarTest, IconWorkerRetainsImprovedSourceWhileInFlight)
 
         worker.SyncLiveKeys({L"game-key"});
         atrium::detail::TaskIconSource initial;
-        initial.hwnds = {reinterpret_cast<HWND>(0x1234)};
+        initial.windows = {{reinterpret_cast<HWND>(0x1234), 42}};
         EXPECT_TRUE(worker.GetOrRequest(L"game-key", 32, initial).Empty());
 
         {
@@ -595,11 +654,15 @@ TEST(ShellTaskbarTest, IconWorkerRetainsImprovedSourceWhileInFlight)
         ASSERT_EQ(doneIcons.size(), 1U);
         EXPECT_EQ(doneIcons[0], L"game-key");
         EXPECT_EQ(worker.GetOrRequest(L"game-key", 32, improved).width, 32);
+        {
+            std::lock_guard lk(mu);
+            ASSERT_EQ(seenExes.size(), 2U);
+            EXPECT_TRUE(seenExes[0].empty());
+            EXPECT_EQ(seenExes[1], L"C:\\Games\\Endfield.exe");
+        }
+        improved.exePath = L"C:\\Games\\Other.exe";
+        EXPECT_TRUE(worker.GetOrRequest(L"game-key", 32, improved).Empty());
     }
-
-    ASSERT_EQ(seenExes.size(), 2U);
-    EXPECT_TRUE(seenExes[0].empty());
-    EXPECT_EQ(seenExes[1], L"C:\\Games\\Endfield.exe");
 }
 
 } // namespace

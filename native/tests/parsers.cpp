@@ -1,4 +1,5 @@
 // Pure parser and calendar unit tests (no network, disk profile, or UI).
+#include "clock.h"
 #include "localization.h"
 #include "shell/jump_list.h"
 #include "shell/lunar.h"
@@ -170,6 +171,208 @@ TEST(ParsersTest, Lunar)
     EXPECT_EQ(cal.DayLabel(2033, 12, 22, &fest), L"闰冬月");
 
     EXPECT_FALSE(cal.Lunar(2027, 2, 29, lm, ld, leap, cy));
+}
+
+TEST(ParsersTest, NextSecondDelayMs)
+{
+    for (unsigned ms = 0; ms < 1000u; ++ms) {
+        const UINT delay = atrium::NextSecondDelayMs(ms);
+        EXPECT_EQ(ms + delay, 1016u) << "ms=" << ms;
+        EXPECT_GE(delay, USER_TIMER_MINIMUM) << "ms=" << ms;
+    }
+    EXPECT_EQ(atrium::NextSecondDelayMs(0), 1016u);
+    EXPECT_EQ(atrium::NextSecondDelayMs(250), 766u);
+    EXPECT_EQ(atrium::NextSecondDelayMs(500), 516u);
+    EXPECT_EQ(atrium::NextSecondDelayMs(507), 509u);
+    EXPECT_EQ(atrium::NextSecondDelayMs(999), 17u);
+
+    // Starting from arbitrary open phases (e.g. from #515), each rescheduling
+    // lands just past the next whole second even with paint work or early ticks.
+    for (const unsigned openMs : {0u, 237u, 353u, 507u, 654u, 958u}) {
+        unsigned wallMs = openMs;
+        for (int sec = 1; sec <= 5; ++sec) {
+            const UINT delay = atrium::NextSecondDelayMs(wallMs % 1000u);
+            wallMs += delay;
+            EXPECT_EQ(wallMs / 1000u, unsigned(sec)) << "openMs=" << openMs << " sec=" << sec;
+            EXPECT_EQ(wallMs % 1000u, 16u) << "openMs=" << openMs << " sec=" << sec;
+            wallMs += 8u; // simulated paint duration before re-arming
+        }
+    }
+}
+
+TEST(ParsersTest, Lunar2024To2035AndTableContinuity)
+{
+    struct LanguageGuard {
+        std::wstring prev = atrium::LanguageTag();
+        LanguageGuard() { atrium::SetLanguage(L"zh-Hans"); }
+        LanguageGuard(const LanguageGuard&) = delete;
+        LanguageGuard& operator=(const LanguageGuard&) = delete;
+        LanguageGuard(LanguageGuard&&) = delete;
+        LanguageGuard& operator=(LanguageGuard&&) = delete;
+        ~LanguageGuard() { atrium::SetLanguage(prev.empty() ? L"auto" : prev); }
+    } langGuard;
+
+    auto stepDay = [](int& y, int& m, int& d, int delta) {
+        d += delta;
+        while (d > atrium::DaysIn(y, m)) {
+            d -= atrium::DaysIn(y, m);
+            if (++m > 12) {
+                m = 1;
+                ++y;
+            }
+        }
+        while (d < 1) {
+            if (--m < 1) {
+                m = 12;
+                --y;
+            }
+            d += atrium::DaysIn(y, m);
+        }
+    };
+
+    // Hong Kong Observatory / GB/T 33661-2017 New Year's Day and leap months for 2024-2035.
+    struct YearExpect {
+        int year;
+        int cnyM, cnyD;
+        int cycleYear;
+        int leapMonth;
+        int leapStartY, leapStartM, leapStartD;
+        int leapDays;
+        const wchar_t* leapLabel;
+    };
+    static constexpr YearExpect kYears[] = {
+        {2024, 2, 10, 41, 0, 0, 0, 0, 0, nullptr},          {2025, 1, 29, 42, 6, 2025, 7, 25, 29, L"闰六月"}, {2026, 2, 17, 43, 0, 0, 0, 0, 0, nullptr},
+        {2027, 2, 6, 44, 0, 0, 0, 0, 0, nullptr},           {2028, 1, 26, 45, 5, 2028, 6, 23, 29, L"闰五月"}, {2029, 2, 13, 46, 0, 0, 0, 0, 0, nullptr},
+        {2030, 2, 3, 47, 0, 0, 0, 0, 0, nullptr},           {2031, 1, 23, 48, 3, 2031, 4, 22, 29, L"闰三月"}, {2032, 2, 11, 49, 0, 0, 0, 0, 0, nullptr},
+        {2033, 1, 31, 50, 11, 2033, 12, 22, 29, L"闰冬月"}, {2034, 2, 19, 51, 0, 0, 0, 0, 0, nullptr},        {2035, 2, 8, 52, 0, 0, 0, 0, 0, nullptr},
+    };
+
+    atrium::ChineseCalendar cal;
+    ASSERT_TRUE(cal.Available());
+
+    for (const auto& exp : kYears) {
+        int lm = 0, ld = 0, cy = 0;
+        bool leap = false, fest = false;
+
+        ASSERT_TRUE(cal.Lunar(exp.year, exp.cnyM, exp.cnyD, lm, ld, leap, cy)) << exp.year;
+        EXPECT_EQ(lm, 1) << exp.year;
+        EXPECT_EQ(ld, 1) << exp.year;
+        EXPECT_FALSE(leap) << exp.year;
+        EXPECT_EQ(cy, exp.cycleYear) << exp.year;
+        EXPECT_EQ(cal.DayLabel(exp.year, exp.cnyM, exp.cnyD, &fest), L"春节") << exp.year;
+        EXPECT_TRUE(fest) << exp.year;
+
+        int ey = exp.year, em = exp.cnyM, ed = exp.cnyD;
+        stepDay(ey, em, ed, -1);
+        ASSERT_TRUE(cal.Lunar(ey, em, ed, lm, ld, leap, cy)) << exp.year;
+        EXPECT_EQ(lm, 12) << exp.year;
+        EXPECT_GE(ld, 29) << exp.year;
+        EXPECT_LE(ld, 30) << exp.year;
+        EXPECT_FALSE(leap) << exp.year;
+        EXPECT_EQ(cy, exp.cycleYear == 1 ? 60 : exp.cycleYear - 1) << exp.year;
+        EXPECT_EQ(cal.DayLabel(ey, em, ed, &fest), L"除夕") << exp.year;
+        EXPECT_TRUE(fest) << exp.year;
+
+        if (exp.leapMonth > 0) {
+            ASSERT_TRUE(cal.Lunar(exp.leapStartY, exp.leapStartM, exp.leapStartD, lm, ld, leap, cy)) << exp.year;
+            EXPECT_EQ(lm, exp.leapMonth) << exp.year;
+            EXPECT_EQ(ld, 1) << exp.year;
+            EXPECT_TRUE(leap) << exp.year;
+            EXPECT_EQ(cy, exp.cycleYear) << exp.year;
+            EXPECT_EQ(cal.DayLabel(exp.leapStartY, exp.leapStartM, exp.leapStartD, &fest), exp.leapLabel) << exp.year;
+            EXPECT_FALSE(fest) << exp.year;
+
+            int by = exp.leapStartY, bm = exp.leapStartM, bd = exp.leapStartD;
+            stepDay(by, bm, bd, -1);
+            ASSERT_TRUE(cal.Lunar(by, bm, bd, lm, ld, leap, cy)) << exp.year;
+            EXPECT_EQ(lm, exp.leapMonth) << exp.year;
+            EXPECT_FALSE(leap) << exp.year;
+
+            int ly = exp.leapStartY, lmEnd = exp.leapStartM, ldEnd = exp.leapStartD;
+            stepDay(ly, lmEnd, ldEnd, exp.leapDays - 1);
+            ASSERT_TRUE(cal.Lunar(ly, lmEnd, ldEnd, lm, ld, leap, cy)) << exp.year;
+            EXPECT_EQ(lm, exp.leapMonth) << exp.year;
+            EXPECT_EQ(ld, exp.leapDays) << exp.year;
+            EXPECT_TRUE(leap) << exp.year;
+
+            stepDay(ly, lmEnd, ldEnd, 1);
+            ASSERT_TRUE(cal.Lunar(ly, lmEnd, ldEnd, lm, ld, leap, cy)) << exp.year;
+            EXPECT_EQ(lm, exp.leapMonth + 1) << exp.year;
+            EXPECT_EQ(ld, 1) << exp.year;
+            EXPECT_FALSE(leap) << exp.year;
+        } else {
+            int ny = exp.year, nm = exp.cnyM, nd = exp.cnyD;
+            for (int i = 0; i < 360; ++i) {
+                ASSERT_TRUE(cal.Lunar(ny, nm, nd, lm, ld, leap, cy)) << exp.year;
+                if (cy != exp.cycleYear)
+                    break;
+                EXPECT_FALSE(leap) << exp.year << "-" << nm << "-" << nd;
+                stepDay(ny, nm, nd, 1);
+            }
+        }
+    }
+
+    // Walk every day of the 1901-2100 built-in table (1901-02-19 to 2101-01-28)
+    // to verify monotonic progression, 29/30-day months, leap placement, and cycle years.
+    int y = 1901, m = 2, d = 19;
+    int prevLm = 0, prevLd = 0, prevCy = 0;
+    bool prevLeap = false;
+    int lunarYearsSeen = 0;
+    int leapMonthsInYear = 0;
+    for (;;) {
+        int lm = 0, ld = 0, cy = 0;
+        bool leap = false;
+        ASSERT_TRUE(cal.Lunar(y, m, d, lm, ld, leap, cy)) << y << "-" << m << "-" << d;
+        EXPECT_GE(lm, 1);
+        EXPECT_LE(lm, 12);
+        EXPECT_GE(ld, 1);
+        EXPECT_LE(ld, 30);
+        EXPECT_GE(cy, 1);
+        EXPECT_LE(cy, 60);
+
+        if (prevLd == 0) {
+            EXPECT_EQ(lm, 1);
+            EXPECT_EQ(ld, 1);
+            EXPECT_FALSE(leap);
+            EXPECT_EQ(cy, 38); // 1901 辛丑
+            lunarYearsSeen = 1;
+        } else if (ld == 1) {
+            EXPECT_TRUE(prevLd == 29 || prevLd == 30) << y << "-" << m << "-" << d;
+            if (leap) {
+                EXPECT_FALSE(prevLeap) << y << "-" << m << "-" << d;
+                EXPECT_EQ(lm, prevLm) << y << "-" << m << "-" << d;
+                EXPECT_EQ(cy, prevCy) << y << "-" << m << "-" << d;
+                EXPECT_EQ(++leapMonthsInYear, 1) << y << "-" << m << "-" << d;
+            } else if (lm == 1) {
+                EXPECT_EQ(prevLm, 12) << y << "-" << m << "-" << d;
+                EXPECT_EQ(cy, prevCy == 60 ? 1 : prevCy + 1) << y << "-" << m << "-" << d;
+                ++lunarYearsSeen;
+                leapMonthsInYear = 0;
+            } else {
+                EXPECT_EQ(lm, prevLm + 1) << y << "-" << m << "-" << d;
+                EXPECT_EQ(cy, prevCy) << y << "-" << m << "-" << d;
+            }
+        } else {
+            EXPECT_EQ(ld, prevLd + 1) << y << "-" << m << "-" << d;
+            EXPECT_EQ(lm, prevLm) << y << "-" << m << "-" << d;
+            EXPECT_EQ(leap, prevLeap) << y << "-" << m << "-" << d;
+            EXPECT_EQ(cy, prevCy) << y << "-" << m << "-" << d;
+        }
+
+        prevLm = lm;
+        prevLd = ld;
+        prevLeap = leap;
+        prevCy = cy;
+
+        if (y == 2101 && m == 1 && d == 28)
+            break;
+        stepDay(y, m, d, 1);
+    }
+    EXPECT_EQ(lunarYearsSeen, 200);
+    EXPECT_EQ(prevLm, 12);
+    EXPECT_EQ(prevLd, 29);
+    EXPECT_FALSE(prevLeap);
+    EXPECT_EQ(prevCy, 57); // 2100 庚申
 }
 
 TEST(ParsersTest, JumpList)

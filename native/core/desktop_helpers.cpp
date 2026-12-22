@@ -11,7 +11,7 @@
 
 namespace atrium {
 
-void SendWinShortcut(WORD key, bool ctrl)
+bool SendWinShortcut(WORD key, bool ctrl)
 {
     std::vector<INPUT> in;
     auto add = [&](WORD vk, bool up) {
@@ -29,7 +29,7 @@ void SendWinShortcut(WORD key, bool ctrl)
     if (ctrl)
         add(VK_CONTROL, true);
     add(VK_LWIN, true);
-    SendInput(UINT(in.size()), in.data(), sizeof(INPUT));
+    return SendInput(UINT(in.size()), in.data(), sizeof(INPUT)) == in.size();
 }
 
 std::wstring ProgramOf(HWND window)

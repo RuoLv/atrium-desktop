@@ -38,7 +38,8 @@ constexpr UINT kCoalesceMs = 30;
 bool Same(const TaskItem& a, const TaskItem& b)
 {
     return a.key == b.key && a.name == b.name && a.pinned == b.pinned && a.pinIndex == b.pinIndex && a.windows == b.windows && a.active == b.active &&
-           a.attention == b.attention && a.badge == b.badge && a.iconVersion == b.iconVersion && a.pid == b.pid;
+           a.attention == b.attention && a.flashing == b.flashing && a.badge == b.badge && a.iconVersion == b.iconVersion && a.pid == b.pid &&
+           a.running == b.running;
 }
 
 bool IsPinMultiInstance(const detail::TaskPin& p)
@@ -165,6 +166,9 @@ void CALLBACK TaskModel::Impl::WinEventProc(HWINEVENTHOOK, DWORD event, HWND hwn
 
 void TaskModel::Impl::OnEvent(DWORD event, HWND hwnd)
 {
+    // HIDE can arrive after the HWND is gone. Notify before filtering non-task windows.
+    if (onWindowVisibility && (event == EVENT_OBJECT_HIDE || event == EVENT_OBJECT_DESTROY))
+        onWindowVisibility(hwnd, false);
     if (!pendingRestores.empty() && (event == EVENT_SYSTEM_MINIMIZEEND || event == EVENT_SYSTEM_FOREGROUND || event == EVENT_OBJECT_SHOW))
         ProcessPendingRestores();
     if (event == EVENT_SYSTEM_FOREGROUND) {
@@ -177,7 +181,16 @@ void TaskModel::Impl::OnEvent(DWORD event, HWND hwnd)
     } else if (GetAncestor(hwnd, GA_PARENT) != GetDesktopWindow()) {
         return; // child window
     }
-    if (event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_UNCLOAKED || event == EVENT_OBJECT_CREATE)
+    if (event == EVENT_OBJECT_SHOW && onWindowVisibility)
+        onWindowVisibility(hwnd, true);
+    // Explorer can navigate between a folder and Control Panel in the same HWND.
+    // The shell updates the title and AppUserModelID without showing a new window.
+    bool shellNavigation = false;
+    if (event == EVENT_OBJECT_NAMECHANGE && infos.contains(hwnd)) {
+        wchar_t cls[32]{};
+        shellNavigation = GetClassNameW(hwnd, cls, ARRAYSIZE(cls)) && wcscmp(cls, L"CabinetWClass") == 0;
+    }
+    if (shellNavigation || event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_UNCLOAKED || event == EVENT_OBJECT_CREATE)
         infos.erase(hwnd); // identity (AUMID) may have been set meanwhile
     MarkDirty();
 }
@@ -275,9 +288,13 @@ void TaskModel::Impl::OnReady()
     std::vector<std::wstring> doneIcons;
     std::vector<std::pair<std::wstring, std::wstring>> doneNames;
     iconWorker->TakeReady(doneIcons, doneNames);
+    bool entryIconsReady = false;
     for (const auto& key : doneIcons)
-        if (meta.contains(key))
+        if (meta.contains(key)) {
             ++iconVersion[key];
+        } else if (entryIconKeys.contains(key)) {
+            entryIconsReady = true;
+        }
     for (const auto& [key, name] : doneNames)
         if (meta.contains(key))
             names[key] = name;
@@ -285,6 +302,8 @@ void TaskModel::Impl::OnReady()
         notify = true;
         ArmTimer();
     }
+    if (entryIconsReady && onEntryIcons)
+        onEntryIcons();
 }
 
 void TaskModel::Impl::Tick()
@@ -386,8 +405,14 @@ int TaskModel::Impl::MatchPin(const detail::TaskWinInfo& info) const
     // is not its browser.
     if (!info.exePath.empty() && !info.webApp) {
         auto jt = pinByTarget.find(Lower(info.exePath));
-        if (jt != pinByTarget.end() && jt->second < pins.size())
+        if (jt != pinByTarget.end() && jt->second < pins.size()) {
+            // Control Panel and folders share explorer.exe. A path-only pin has no AUMID
+            // and is not marked plainExplorer, but must not absorb a Control Panel window.
+            const auto& pin = pins[jt->second];
+            if (!info.aumid.empty() && (pin.plainExplorer || info.key == L"microsoft.windows.controlpanel" || pin.key == L"microsoft.windows.controlpanel"))
+                return -1;
             return static_cast<int>(jt->second);
+        }
     }
     // A window without an identity of its own, of a program its pinned launcher started.
     if (!info.launcher.empty()) {
@@ -469,6 +494,52 @@ void TaskModel::Impl::ApplyHiddenAttention(std::vector<TaskItem>& out, const std
     }
 }
 
+bool TaskModel::Impl::HasTrayIcon(const TaskItem& item, const TaskMeta& task) const
+{
+    if (trayApps.empty())
+        return false;
+    const detail::TaskPin* pin =
+        item.pinned && item.pinIndex >= 0 && static_cast<size_t>(item.pinIndex) < pins.size() ? &pins[static_cast<size_t>(item.pinIndex)] : nullptr;
+
+    std::vector<std::wstring> exes;
+    auto addExe = [&](const std::wstring& path) {
+        if (path.empty())
+            return;
+        std::wstring folded = FoldCase(path);
+        if (std::ranges::find(exes, folded) == exes.end())
+            exes.push_back(std::move(folded));
+    };
+    addExe(task.source.exePath);
+    if (pin) {
+        addExe(pin->exe);
+        addExe(pin->target);
+    }
+    for (const AppProcessIdentity& target : task.processTargets)
+        addExe(target.exePath);
+
+    std::wstring family = ExtractPackageFamilyName(task.source.aumid);
+    if (family.empty()) {
+        for (const std::wstring& exe : exes) {
+            family = ExtractPackageFamilyName(exe);
+            if (!family.empty())
+                break;
+        }
+    }
+    if (!family.empty() && trayFamilies.contains(family))
+        return true;
+    // A specific pin (web app, browser profile) is not the browser's own tray icon.
+    if (pin && pin->specific)
+        return false;
+    for (const std::wstring& exe : exes)
+        if (trayExes.contains(exe))
+            return true;
+    if (!pin)
+        return false;
+    return std::ranges::any_of(trayApps, [&](const TaskTrayApp& tray) {
+        return !tray.exe.empty() && (PinMatchesSubdirLauncherExe(pin->exe, tray.exe) || PinMatchesSubdirLauncherExe(pin->target, tray.exe));
+    });
+}
+
 void TaskModel::Impl::FinalizeItemMetadata(std::vector<TaskItem>& result, const std::unordered_map<std::wstring, TaskMeta>& newMeta,
                                            const std::unordered_map<std::wstring, std::wstring>& firstTitle)
 {
@@ -491,6 +562,7 @@ void TaskModel::Impl::FinalizeItemMetadata(std::vector<TaskItem>& result, const 
         }
         auto v = iconVersion.find(t.key);
         t.iconVersion = v == iconVersion.end() ? 0 : v->second;
+        t.running = !t.windows.empty() || HasTrayIcon(t, m);
         const bool pinNamed = t.pinned && !pins[static_cast<size_t>(t.pinIndex)].app.name.empty();
         if (!pinNamed && !names.contains(t.key) && (!m.source.aumid.empty() || !m.source.exePath.empty()) && namesRequested.insert(t.key).second)
             iconWorker->RequestName(t.key, m.source);
@@ -556,17 +628,19 @@ void FillTaskMetaFromRecord(TaskMeta& m, const std::wstring& key, const TaskScan
     }
     if (IsInstalledWebApp(r.info.aumid, r.info.relaunchCommand))
         m.source.installedWebApp = true;
-    if (m.source.exePath.empty())
+    if (m.source.exePath.empty() ||
+        (m.source.exePath != r.info.exePath && !VersionedAppRoot(m.source.exePath).empty() && PinMatchesSubdirLauncherExe(m.source.exePath, r.info.exePath)))
         m.source.exePath = r.info.exePath;
-    if (m.source.aumid.empty())
+    const bool pinned = UsePinnedIdentity(m.source.pinPath, m.source.webApp);
+    if (!pinned && m.source.aumid.empty())
         m.source.aumid = r.info.aumid;
     if (m.relaunchCommand.empty() && !r.info.relaunchCommand.empty())
         m.relaunchCommand = r.info.relaunchCommand;
-    if (m.source.relaunchIcon.empty() && !r.info.relaunchIcon.empty())
+    if (!pinned && m.source.relaunchIcon.empty() && !r.info.relaunchIcon.empty())
         m.source.relaunchIcon = r.info.relaunchIcon;
     if (m.source.relaunchName.empty() && !r.info.relaunchName.empty())
         m.source.relaunchName = r.info.relaunchName;
-    m.source.hwnds.push_back(r.hwnd);
+    m.source.windows.push_back({r.hwnd, r.info.pid});
     const uint32_t targetPid = IsMultiInstanceMessenger(key) || IsMultiInstanceMessenger(r.info.exePath) ? r.info.pid : 0;
     const uint64_t targetCreated = targetPid ? r.info.created : 0;
     if (std::ranges::none_of(m.processTargets, [&](const AppProcessIdentity& target) {
@@ -605,7 +679,7 @@ void TaskModel::Impl::RecordWindowInGroup(const TaskScanRec& r, size_t pinCount,
     if (fg && (r.hwnd == fg || GetAncestor(r.hwnd, GA_ROOTOWNER) == fg))
         t.active = true;
     if (attention.contains(r.hwnd))
-        t.attention = true;
+        t.attention = true, t.flashing.push_back(r.hwnd);
     t.badge = std::max(t.badge, ParseTitleBadge(r.title, r.info.webApp, r.info.exePath, r.info.aumid));
     FillTaskMetaFromRecord(newMeta[key], key, r);
     if (it->second >= pinCount) {
@@ -783,12 +857,62 @@ void TaskModel::Impl::SetShowRunning(bool show)
     ArmTimer();
 }
 
+void TaskModel::Impl::SetTrayApps(std::vector<TaskTrayApp> apps)
+{
+    for (TaskTrayApp& app : apps) {
+        app.exe = FoldCase(app.exe);
+        app.packageFamily = FoldCase(app.packageFamily);
+    }
+    std::ranges::sort(apps, [](const TaskTrayApp& a, const TaskTrayApp& b) { return a.exe != b.exe ? a.exe < b.exe : a.packageFamily < b.packageFamily; });
+    apps.erase(std::ranges::unique(apps).begin(), apps.end());
+    if (apps == trayApps)
+        return;
+    trayApps = std::move(apps);
+    trayExes.clear(), trayFamilies.clear();
+    for (const TaskTrayApp& app : trayApps) {
+        if (!app.exe.empty())
+            trayExes.insert(app.exe);
+        if (!app.packageFamily.empty())
+            trayFamilies.insert(app.packageFamily);
+    }
+    if (Rebuild()) {
+        notify = true;
+        ArmTimer();
+    }
+}
+
 IconImage TaskModel::Impl::Icon(const std::wstring& key, int px) const
 {
     auto mit = meta.find(key);
     if (mit == meta.end())
         return {};
-    return iconWorker->GetOrRequest(key, px, mit->second.source);
+    std::wstring name;
+    if (const TaskItem* item = Find(key))
+        name = item->name;
+    return iconWorker->GetOrRequest(key, px, mit->second.source, name);
+}
+
+IconImage TaskModel::Impl::EntryIcon(const std::wstring& key, IconPackSlot slot, int px)
+{
+    entryIconKeys.insert(key);
+    return iconWorker->GetOrRequestSlot(key, px, slot);
+}
+
+void TaskModel::Impl::SetOnEntryIconsChanged(std::function<void()> callback) { onEntryIcons = std::move(callback); }
+
+void TaskModel::Impl::SetIconPack(std::shared_ptr<IconPack> pack)
+{
+    if (iconWorker)
+        iconWorker->SetIconPack(std::move(pack));
+}
+
+void TaskModel::Impl::ReloadIcons()
+{
+    if (meta.empty())
+        return;
+    for (const auto& [key, entry] : meta)
+        ++iconVersion[key];
+    MarkDirty(); // the next Tick rebuilds the items with the new versions
 }
 
 TaskModel::TaskModel(HWND uiWindow, std::function<void()> onChanged, const std::function<bool(const std::wstring&)>& openExisting)
@@ -804,15 +928,25 @@ void TaskModel::SetPins(const std::vector<PinnedApp>& pins) { impl_->SetPins(pin
 
 void TaskModel::SetShowRunning(bool show) { impl_->SetShowRunning(show); }
 
+void TaskModel::SetTrayApps(std::vector<TaskTrayApp> apps) { impl_->SetTrayApps(std::move(apps)); }
+void TaskModel::SetIconPack(std::shared_ptr<IconPack> pack) { impl_->SetIconPack(std::move(pack)); }
+
+void TaskModel::ReloadIcons() { impl_->ReloadIcons(); }
+
 void TaskModel::SetOnFlash(std::function<void(HWND)> onFlash) { impl_->onFlash = std::move(onFlash); }
 
 void TaskModel::SetOnForeground(std::function<void(HWND)> onForeground) { impl_->onForeground = std::move(onForeground); }
+void TaskModel::SetOnWindowVisibility(std::function<void(HWND, bool)> callback) { impl_->onWindowVisibility = std::move(callback); }
 
 IconImage TaskModel::Icon(const std::wstring& key, int sizePx) { return impl_->Icon(key, sizePx); }
 
+IconImage TaskModel::EntryIcon(const std::wstring& key, IconPackSlot slot, int sizePx) { return impl_->EntryIcon(key, slot, sizePx); }
+
+void TaskModel::SetOnEntryIconsChanged(std::function<void()> onChanged) { impl_->SetOnEntryIconsChanged(std::move(onChanged)); }
+
 void TaskModel::Activate(const std::wstring& key, HMONITOR monitor) { impl_->Activate(key, monitor); }
 
-void TaskModel::Launch(const std::wstring& key) { impl_->Launch(key); }
+void TaskModel::Launch(const std::wstring& key, bool newWindow) { impl_->Launch(key, newWindow); }
 
 bool TaskModel::CanTerminate(const std::wstring& key) const { return std::ranges::any_of(impl_->TerminationTargets(key), CanTerminateApp); }
 

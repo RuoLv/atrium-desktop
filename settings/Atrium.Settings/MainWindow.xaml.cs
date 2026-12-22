@@ -70,7 +70,7 @@ public sealed partial class MainWindow : Window, IDisposable
         Loc.T("Material"), Loc.T("Shape"), Loc.T("Taskbar"), Loc.T("Notifications"), Loc.T("Widgets"),
         Loc.T("Stage Manager"), Loc.T("Displays"), Loc.T("System"), Loc.T("Design language"), Loc.T("About"),
         Loc.T("Start menu"), Loc.T("Tray"), Loc.T("Status bar"), Loc.T("Time"), Loc.T("Input method"), Loc.T("Now Playing"), Loc.T("File Stacks"),
-        Loc.T("Launchpad"), Loc.T("Menu bar"), Loc.T("Spotlight"),
+        Loc.T("Launchpad"), Loc.T("Menu bar"), Loc.T("Spotlight"), Loc.T("Sidebar"), Loc.T("App icons"),
     ];
 
     private readonly CoreClient _client = new();
@@ -137,7 +137,6 @@ public sealed partial class MainWindow : Window, IDisposable
         InitTheme();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "atrium.ico"));
         nint hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-        SetProp(hwnd, App.WindowProp, 1);
         uint dpi = GetDpiForWindow(hwnd);
         double scale = (dpi > 0 ? dpi : 96) / 96.0;
         // A roomy default (the preview is the centre of the window), never larger than the screen.
@@ -155,6 +154,12 @@ public sealed partial class MainWindow : Window, IDisposable
         {
             if (message == App.OpenPageMessage) { if (wparam.ToUInt64() < (ulong)_mains.Length) SelectPage((int)wparam.ToUInt64()); return IntPtr.Zero; }
             if (message == App.CloseForUninstallMessage) { _client.Dispose(); Close(); return IntPtr.Zero; }
+            if (message == App.QuitFromMenuMessage)
+            {
+                if (!_client.Connected || wparam.ToUInt64() != (ulong)_client.ProcessId) return IntPtr.Zero;
+                // Acknowledge before displaying a dialog or calling back into the core.
+                return DispatcherQueue.TryEnqueue(() => _ = CloseRequestedAsync(quitCore: true)) ? new IntPtr(1) : IntPtr.Zero;
+            }
             if (message == 0x02E0) UpdateWindowMinimumSize((uint)(wparam.ToUInt64() & 0xFFFF), lparam);
             if (message is 0x007E or 0x02E0 || (message == 0x001A && wparam.ToUInt64() == 0x002F))
             {
@@ -195,13 +200,13 @@ public sealed partial class MainWindow : Window, IDisposable
         [
             MainMaterial, MainShape, MainDock, MainNotify, MainWidgets, MainStage, MainDisplays, MainSystem, DesignStack, MainAbout,
             MainStart, MainTray, MainStatus, MainClock, MainIme, ExtrasPage(NowPlayingPage), ExtrasPage(StacksPage), ExtrasPage(LaunchpadPage), MainMenuBar,
-            ExtrasPage(SpotlightPage),
+            ExtrasPage(SpotlightPage), ExtrasPage(SidebarPage), IconPacksPageContent(),
         ];
         _sides =
         [
             SideMaterial, SideShape, SideDock, SideNotify, SideWidgets, SideStage, null, null, null, null,
             SideStart, SideTray, SideStatus, SideClock, SideIme, ExtrasSide(NowPlayingPage), ExtrasSide(StacksPage), ExtrasSide(LaunchpadPage), SideMenuBar,
-            ExtrasSide(SpotlightPage),
+            ExtrasSide(SpotlightPage), ExtrasSide(SidebarPage), IconPacksSide(),
         ];
         InitDisplays();
         InitUpdates();
@@ -228,6 +233,8 @@ public sealed partial class MainWindow : Window, IDisposable
         // `--page widgets` (the widgets' menu): open on that page.
         int page = startPage >= 0 ? startPage : App.PageFromArgs(Environment.GetCommandLineArgs()) ?? 0;
         SelectPage(page);
+        // Publish the handle only once the page message handler and navigation are ready.
+        SetProp(hwnd, App.WindowProp, 1);
         _ = ConnectAndLoadAsync();
     }
 
@@ -237,6 +244,8 @@ public sealed partial class MainWindow : Window, IDisposable
         SideStart.Bind(() => CurrentSettings, () => _loading, Changed);
         SideStage.Bind(() => CurrentSettings, () => _loading, refreshPreview =>
         {
+            if (CurrentSettings.StageManager && CurrentSettings.Sidebar && CurrentSettings.SidebarOnLeft != CurrentSettings.StageOnRight)
+                CurrentSettings.SidebarOnLeft = CurrentSettings.StageOnRight;
             Changed();
             if (refreshPreview && _page == 5) ShowStagePreview(true);
         });
@@ -428,6 +437,7 @@ public sealed partial class MainWindow : Window, IDisposable
         MagnifyNearSwitch.IsOn = CurrentSettings.MagnifyNear;
         UpdateRiseNearDependent();
         RunningSwitch.IsOn = CurrentSettings.ShowRunning;
+        CombineSwitch.IsOn = CurrentSettings.BarCombine;
         ClickWindowPickerSwitch.IsOn = CurrentSettings.ClickWindowPicker;
         TouchGesturesSwitch.IsOn = CurrentSettings.TouchGestures;
         TaskbarAppVolumeSwitch.IsOn = CurrentSettings.TaskbarAppVolume;
@@ -651,6 +661,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private void OnRiseNearToggled(object s, RoutedEventArgs e) => Set(x => x.RiseNear = RiseNearSwitch.IsOn);
     private void OnMagnifyNearToggled(object s, RoutedEventArgs e) => Set(x => x.MagnifyNear = MagnifyNearSwitch.IsOn);
     private void OnRunningToggled(object s, RoutedEventArgs e) => Set(x => x.ShowRunning = RunningSwitch.IsOn);
+    private void OnCombineToggled(object s, RoutedEventArgs e) => Set(x => x.BarCombine = CombineSwitch.IsOn);
     private void OnTaskbarAppVolumeToggled(object s, RoutedEventArgs e) => Set(x =>
     {
         x.TaskbarAppVolume = TaskbarAppVolumeSwitch.IsOn;

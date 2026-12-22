@@ -78,6 +78,11 @@ TrayPanel::TrayPanel(HINSTANCE instance, TrayModel& model) : surface_(instance, 
 
 TrayPanel::~TrayPanel()
 {
+    if (dragging_ && onMenuBarDragCancel)
+        onMenuBarDragCancel();
+    dragArmed_ = dragging_ = false;
+    if (surface_.Hwnd() && GetCapture() == surface_.Hwnd())
+        ReleaseCapture();
     if (mouseWatcherToken_ > 0) {
         KeyboardHook::Instance().RemoveMouseDownWatcher(mouseWatcherToken_);
         mouseWatcherToken_ = 0;
@@ -114,7 +119,7 @@ D2D1_RECT_F TrayPanel::CellRect(size_t i) const
 
 void TrayPanel::Place()
 {
-    RECT r = PopupRect(bar_, Size(), PopupAlign::Right);
+    RECT r = PopupRect(bar_, Size(), PopupAlign::Right, anchor_);
     if (surface_.Visible())
         surface_.Move(r, sessionMode_ != SessionMode::None || yieldedTopmost_); // keep open popups/overflow above panel
     else
@@ -128,6 +133,7 @@ void TrayPanel::Open(RECT anchor, RECT bar, HWND previous)
     previous_ = previous, anchor_ = anchor, bar_ = bar;
     icons_ = model_.Icons(), columns_ = 0, columns_ = Cols();
     hover_.clear(), pressed_.clear(), states_.Clear(), openedMs_ = ClockMs();
+    pressedIcon_.reset(), dragArmed_ = dragging_ = false, dragStart_ = {};
     model_.Refresh();
     model_.SetHostPlaces(anchor);
     SetTimer(surface_.Hwnd(), kRefreshTimer, 1500, nullptr);
@@ -140,6 +146,13 @@ void TrayPanel::Open(RECT anchor, RECT bar, HWND previous)
 
 void TrayPanel::Close()
 {
+    if (dragArmed_ || dragging_)
+        CancelDrag();
+    else {
+        pressed_.clear(), pressedIcon_.reset();
+        if (surface_.Hwnd() && GetCapture() == surface_.Hwnd())
+            ReleaseCapture();
+    }
     if (mouseWatcherToken_ > 0) {
         KeyboardHook::Instance().RemoveMouseDownWatcher(mouseWatcherToken_);
         mouseWatcherToken_ = 0;
@@ -160,10 +173,44 @@ void TrayPanel::Close()
     lastClosed_ = GetTickCount64();
 }
 
+void TrayPanel::CancelDrag()
+{
+    const bool notify = dragging_;
+    dragArmed_ = dragging_ = false;
+    pressed_.clear(), pressedIcon_.reset();
+    if (surface_.Hwnd() && GetCapture() == surface_.Hwnd())
+        ReleaseCapture();
+    if (notify && onMenuBarDragCancel)
+        onMenuBarDragCancel();
+    surface_.Invalidate();
+}
+
+bool TrayPanel::PressedIconLive()
+{
+    if (!pressedIcon_)
+        return false;
+    const std::vector<TrayIcon> current = model_.Icons();
+    const tray::TargetKey key = pressedIcon_->Target();
+    if (key.shell.Valid())
+        return FindTargetIndex(current, key).has_value();
+    return std::ranges::any_of(current, [&](const TrayIcon& icon) {
+        return icon.exe == pressedIcon_->exe && icon.hostKey == pressedIcon_->hostKey && icon.recordId == pressedIcon_->recordId &&
+               icon.pid == pressedIcon_->pid && icon.runtimeId == pressedIcon_->runtimeId && icon.packageFamily == pressedIcon_->packageFamily;
+    });
+}
+
 void TrayPanel::Refresh()
 {
-    if (!surface_.Visible() || !pressed_.empty())
+    if (!surface_.Visible())
         return;
+    if (!pressed_.empty() || dragArmed_) {
+        if (pressedIcon_ && !PressedIconLive()) {
+            CancelDrag();
+            icons_ = model_.Icons();
+            Place();
+        }
+        return;
+    }
     const bool hadIconHover = hover_.starts_with(L"icon:"), hadTip = !tipFor_.empty();
     const auto hoverIdx = IconIndex(hover_), tipIdx = IconIndex(tipFor_);
     const auto hoverTarget = hoverIdx && *hoverIdx < icons_.size() ? std::optional(icons_[*hoverIdx].Target()) : std::nullopt;
@@ -480,9 +527,10 @@ void TrayPanel::ActivateIcon(const TrayIcon& selected, RECT cell, bool right)
         previous_ = GetForegroundWindow(); // from the menu bar: focus comes back to the app in front
     POINT at{};
     GetCursorPos(&at);
+    if (right || tray::IsShellExplorerExe(selected.exe))
+        FollowMenuAt(at, selected.exe, selected.pid ? selected.pid : tray::RecordPid(selected.recordId));
     if (right) {
-        const DWORD menuPid = selected.pid ? selected.pid : tray::RecordPid(selected.recordId);
-        FollowMenuAt(at, selected.exe, menuPid), lastClick_.reset();
+        lastClick_.reset();
         KillTimer(surface_.Hwnd(), kClickTimer), KillTimer(surface_.Hwnd(), kSettleTimer);
         hoverSettle_ = false;
         StartMenuSession(selected), model_.Click(selected, true, cell);
@@ -539,12 +587,64 @@ void TrayPanel::OnMouseDownMessage(POINT pt)
 
 void TrayPanel::OnMouseUpMessage(UINT m, POINT pt)
 {
+    const bool wasDrop = m == WM_LBUTTONUP && dragging_ && pressedIcon_.has_value();
+    std::optional<TrayIcon> dropped;
+    if (wasDrop)
+        dropped = pressedIcon_;
+    const POINT screen = surface_.ContentToScreen(pt);
+    dragArmed_ = dragging_ = false;
+    if (GetCapture() == surface_.Hwnd())
+        ReleaseCapture();
+    if (wasDrop) {
+        pressed_.clear(), pressedIcon_.reset();
+        HideTip(), model_.Hover(nullptr), surface_.Invalidate();
+        if (onMenuBarDrop && onMenuBarDrop(*dropped, screen))
+            Close();
+        return;
+    }
     const std::wstring h = HitAt(pt);
     const bool same = !h.empty() && h == pressed_;
     pressed_.clear(), surface_.Invalidate();
     if (same)
         Activate(h, m == WM_RBUTTONUP);
     pressedIcon_.reset();
+}
+
+void TrayPanel::OnActivateMessage(WPARAM w, LPARAM l)
+{
+    if (LOWORD(w) == WA_INACTIVE && surface_.Visible()) {
+        HandleDeactivate(reinterpret_cast<HWND>(l));
+    } else if (LOWORD(w) != WA_INACTIVE) {
+        if (sessionMode_ != SessionMode::None)
+            EndPopupSession();
+        RestoreTopmostIfYielded();
+    }
+}
+
+void TrayPanel::OnMouseMoveMessage(WPARAM w, POINT pt)
+{
+    if (dragArmed_) {
+        if ((w & MK_LBUTTON) == 0) {
+            CancelDrag();
+            return;
+        }
+        if (!dragging_ && (std::abs(pt.x - dragStart_.x) > GetSystemMetrics(SM_CXDRAG) || std::abs(pt.y - dragStart_.y) > GetSystemMetrics(SM_CYDRAG))) {
+            dragging_ = true;
+            HideTip(), model_.Hover(nullptr);
+        }
+        if (dragging_) {
+            SetCursor(LoadCursorW(nullptr, IDC_HAND));
+            if (pressedIcon_ && onMenuBarDrag)
+                onMenuBarDrag(*pressedIcon_, surface_.ContentToScreen(pt));
+        }
+        return;
+    }
+    KillTimer(surface_.Hwnd(), kHoverTimer);
+    if (!tracking_) {
+        TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, surface_.Hwnd(), 0};
+        tracking_ = TrackMouseEvent(&tme) != FALSE;
+    }
+    HoverAt(pt);
 }
 
 bool TrayPanel::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
@@ -555,33 +655,35 @@ bool TrayPanel::Message(UINT m, WPARAM w, LPARAM l, LRESULT& result)
     const POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
     switch (m) {
     case WM_TIMER: return OnTimerMessage(w);
-    case WM_ACTIVATE:
-        if (LOWORD(w) == WA_INACTIVE && surface_.Visible()) {
-            HandleDeactivate(reinterpret_cast<HWND>(l));
-        } else if (LOWORD(w) != WA_INACTIVE) {
-            if (sessionMode_ != SessionMode::None)
-                EndPopupSession();
-            RestoreTopmostIfYielded();
-        }
-        return false;
-    case WM_MOUSEMOVE:
-        KillTimer(surface_.Hwnd(), kHoverTimer);
-        if (!tracking_) {
-            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, surface_.Hwnd(), 0};
-            tracking_ = TrackMouseEvent(&tme) != FALSE;
-        }
-        return HoverAt(pt), true;
+    case WM_ACTIVATE: OnActivateMessage(w, l); return false;
+    case WM_MOUSEMOVE: OnMouseMoveMessage(w, pt); return true;
     case WM_MBUTTONUP:
         if (const auto idx = IconIndex(HitAt(pt)); idx && *idx < icons_.size() && !icons_[*idx].hostKey.empty())
             model_.MiddleClick(icons_[*idx], CellScreenRect(*idx));
         return true;
     case WM_MOUSELEAVE:
         tracking_ = false, HideTip();
+        if (dragArmed_)
+            return true;
         if (!pressed_.empty())
             pressed_.clear(), surface_.Invalidate();
         return LeaveHover(), true;
     case WM_LBUTTONDOWN:
-    case WM_RBUTTONDOWN: return OnMouseDownMessage(pt), true;
+    case WM_RBUTTONDOWN:
+        if (m == WM_RBUTTONDOWN && (dragArmed_ || dragging_)) {
+            CancelDrag();
+            return true;
+        }
+        OnMouseDownMessage(pt);
+        dragStart_ = pt, dragging_ = false;
+        dragArmed_ = m == WM_LBUTTONDOWN && pressedIcon_.has_value();
+        if (dragArmed_)
+            SetCapture(surface_.Hwnd());
+        return true;
+    case WM_CAPTURECHANGED:
+        if (dragArmed_ || dragging_)
+            CancelDrag();
+        return true;
     case WM_LBUTTONUP:
     case WM_RBUTTONUP: return OnMouseUpMessage(m, pt), true;
     case WM_KEYDOWN: return w == VK_ESCAPE ? (Close(), true) : false;

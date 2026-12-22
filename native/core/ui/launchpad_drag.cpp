@@ -137,6 +137,7 @@ void Launchpad::Lift()
     catDragHover_ = -1;
     pressed_ = hover_ = -1;
     hoverHit_ = kGlass;
+    searchField_.ClearHover();
     POINT p{};
     GetCursorPos(&p);
     p = surface_.ScreenToContent(p);
@@ -156,7 +157,7 @@ void Launchpad::MoveLifted(POINT pt)
 bool Launchpad::UpdateCategoryDragHover()
 {
     catDragHover_ = -1;
-    if (liftedId_.starts_with(L'#') || !query_.empty() || !openFolder_.empty())
+    if (liftedId_.starts_with(L'#') || !Query().empty() || !openFolder_.empty())
         return false;
     const auto it = std::ranges::find_if(catDragPills_, [&](const CatPillHit& pill) {
         const bool inside = liftAt_.x >= pill.rect.left && liftAt_.x < pill.rect.right && liftAt_.y >= pill.rect.top && liftAt_.y < pill.rect.bottom;
@@ -174,7 +175,7 @@ bool Launchpad::UpdateCategoryDragHover()
 
 void Launchpad::UpdateDragEdge(double now)
 {
-    const bool inCatBar = query_.empty() && openFolder_.empty() && liftAt_.y >= catBarRect_.top && liftAt_.y < catBarRect_.bottom;
+    const bool inCatBar = Query().empty() && openFolder_.empty() && liftAt_.y >= catBarRect_.top && liftAt_.y < catBarRect_.bottom;
     const float leftEdge = std::max(kDragEdgeMargin, grid_.gridLeft - 4.f);
     const float rightEdge = std::min(w_ - kDragEdgeMargin, grid_.gridLeft + float(grid_.cols) * grid_.cellW + 4.f);
     int edge = inCatBar ? 0 : (liftAt_.x < leftEdge ? -1 : liftAt_.x > rightEdge ? 1 : 0);
@@ -339,7 +340,7 @@ void Launchpad::MergeDroppedTile(int mergeIdx, bool fromFolder, const std::wstri
     if (!targetIsFolder && !createdOrTarget.empty()) {
         ShowFolder(createdOrTarget);
         StartFolderNaming();
-        nameDraft_.clear();
+        editField_.Reset();
     }
     Log(L"launchpad: merged %s into %s", movedId.c_str(), createdOrTarget.c_str());
 }
@@ -499,7 +500,7 @@ void Launchpad::HideApp(const CatalogApp& app)
     Split();
     if (!openFolder_.empty() && (!FolderApps(openFolder_) || FolderApps(openFolder_)->empty()))
         openFolder_.clear();
-    if (!query_.empty())
+    if (!Query().empty())
         Filter();
     page_ = std::clamp(page_, 0, Pages() - 1);
     pageShown_ = float(page_);
@@ -513,7 +514,7 @@ void Launchpad::RestoreApp(std::wstring id)
     std::erase_if(layout_.hidden, [&](const std::wstring& hiddenId) { return SameLaunchpadId(hiddenId, id); });
     SaveLayout(false);
     Split();
-    if (!query_.empty())
+    if (!Query().empty())
         Filter();
     UpdatePageTargets(true);
     surface_.Invalidate();
@@ -527,7 +528,7 @@ void Launchpad::RestoreAllHidden()
     layout_.hidden.clear();
     SaveLayout(false);
     Split();
-    if (!query_.empty())
+    if (!Query().empty())
         Filter();
     UpdatePageTargets(true);
     surface_.Invalidate();
@@ -586,8 +587,11 @@ void Launchpad::UngroupFolder(const std::wstring& folderId)
     Log(L"launchpad: folder %s ungrouped", folderId.c_str());
     if (openFolder_ == folderId) {
         openFolder_.clear();
-        if (inlineEdit_ == InlineEdit::Folder)
+        if (inlineEdit_ == InlineEdit::Folder) {
             inlineEdit_ = InlineEdit::None;
+            editField_.SetFocused(false);
+            editField_.Reset();
+        }
     }
     SaveLayout(activeCategory_ != kAllCategoryId);
     Split();
@@ -599,17 +603,16 @@ void Launchpad::UngroupFolder(const std::wstring& folderId)
 
 void Launchpad::StartFolderNaming()
 {
-    if (!IsCustomFolder(openFolder_) || !query_.empty())
+    if (!IsCustomFolder(openFolder_) || !Query().empty())
         return;
     inlineEdit_ = InlineEdit::Folder;
     editCatId_.clear();
-    searchFocused_ = false;
-    nameDraft_ = FolderTitle(openFolder_);
-    composition_.clear();
-    if (const UINT blink = GetCaretBlinkTime(); blink != INFINITE)
-        SetTimer(surface_.Hwnd(), kCaretTimer, std::max(1u, blink), nullptr);
-    PlaceIme();
+    searchField_.SetFocused(false);
+    editField_.SetPlaceholder(Tr(L"New folder"), false);
+    editField_.Reset(FolderTitle(openFolder_));
+    editField_.SetFocused(true);
     surface_.Invalidate();
+    editField_.PlaceIme();
 }
 
 void Launchpad::FinishFolderNaming(bool commit) { FinishInlineEdit(commit); }

@@ -140,6 +140,22 @@ struct AppIconCache {
         return std::ranges::any_of(jobs, [](const auto& q) { return !q.empty(); });
     }
 
+    // Everything read is dropped (the active icon pack changed): queued and in-flight jobs no longer
+    // belong to the pack, and the visible requests are re-queued by the callers' next paint.
+    void Clear()
+    {
+        icons.clear();
+        failed.clear();
+        for (auto& queue : jobs)
+            queue.clear();
+        queuedTier.clear();
+        activeJob.reset();
+        aheadIcons.clear();
+        for (auto& visible : visibleIcons)
+            visible.clear(); // every owner's (Start, Launchpad, Spotlight)
+        cacheBytes = 0;
+    }
+
     template<class PinCheck> void Prune(bool loaded, bool sweepStale, PinCheck&& isPinned)
     {
         auto isProtected = [&](const IconKey& key) {

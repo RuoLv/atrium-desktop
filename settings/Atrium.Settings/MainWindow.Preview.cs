@@ -823,14 +823,15 @@ public sealed partial class MainWindow
             _widgetWatcher = new FileSystemWatcher(Path.GetDirectoryName(WidgetsPath)!, "widgets.json")
             {
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
-                EnableRaisingEvents = true,
             };
-            void OnChanged(object _1, FileSystemEventArgs _2) =>
-                DispatcherQueue.TryEnqueue(() => { if (!_session.Closed && WidgetMapShown) ShowWidgetMap(); });
+            var ui = DispatcherQueue;
+            void OnChanged(object sender, FileSystemEventArgs args) =>
+                ui.TryEnqueue(() => { if (!_session.Closed && WidgetMapShown) ShowWidgetMap(); });
             _widgetWatcher.Changed += OnChanged;
             _widgetWatcher.Created += OnChanged;
-            _widgetWatcher.Renamed += (_, _) =>
-                DispatcherQueue.TryEnqueue(() => { if (!_session.Closed && WidgetMapShown) ShowWidgetMap(); });
+            _widgetWatcher.Deleted += OnChanged;
+            _widgetWatcher.Renamed += OnChanged;
+            _widgetWatcher.EnableRaisingEvents = true;
         }
 
         // Match the selected desktop's grid, including mixed scaling.
@@ -919,7 +920,8 @@ public sealed partial class MainWindow
     {
         if (_widgetRetryPending || _session.Closed) return;
         _widgetRetryPending = true;
-        _ = Task.Delay(80).ContinueWith(_ => DispatcherQueue.TryEnqueue(() =>
+        var ui = DispatcherQueue;
+        _ = Task.Delay(80).ContinueWith(_ => ui.TryEnqueue(() =>
         {
             _widgetRetryPending = false;
             if (!_session.Closed && WidgetMapShown) ShowWidgetMap();

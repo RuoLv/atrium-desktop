@@ -4,6 +4,19 @@
 
 namespace {
 
+TEST(StageWatchTest, StripPickFromDesktopKeepsGroupUntilWindowsLand)
+{
+    atrium::StageDesktopStowState state;
+    auto step = [&](ULONGLONG now, bool pressed) { return atrium::StepStageDesktopStow(state, true, pressed, POINT{80, 320}, 4, 4, now, 250); };
+    EXPECT_FALSE(step(100, true));
+    state.ConsumeStripClick();
+    EXPECT_FALSE(step(180, false));
+    EXPECT_FALSE(step(480, false)) << "the desktop is still in front during the 400 ms flight";
+    EXPECT_FALSE(step(700, true));
+    EXPECT_FALSE(step(760, false));
+    EXPECT_TRUE(step(1020, false)) << "a new desktop click still stows the stage";
+}
+
 TEST(StageWatchTest, OuterEdgeVsInteriorSeamReveal)
 {
     const RECT primary{1920, 0, 3840, 1080};
