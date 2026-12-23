@@ -462,10 +462,12 @@ void ControlCenter::VpnWorker::Run()
     winrt::uninit_apartment();
 }
 
-bool ControlCenter::VpnPlaced() const
+bool ControlCenter::Placed(const wchar_t* id) const
 {
-    return std::ranges::any_of(places_, [](const ControlPlace& p) { return p.id == L"vpn"; });
+    return std::ranges::any_of(places_, [&](const ControlPlace& p) { return p.id == id; });
 }
+
+bool ControlCenter::VpnPlaced() const { return Placed(L"vpn"); }
 
 void ControlCenter::ReadVpns()
 {

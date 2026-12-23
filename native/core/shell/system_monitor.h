@@ -6,6 +6,8 @@
 
 namespace atrium {
 
+class GpuEngines;
+
 struct SystemUsage {
     int cpuPercent = 0;  // 0..100
     int gpuPercent = -1; // 0..100, or -1 when GPU counters are unavailable
@@ -24,6 +26,7 @@ public:
     void Prime();
     // Samples delta CPU/GPU usage and current RAM load.
     SystemUsage Sample();
+    std::shared_ptr<const GpuEngines> Engines() const;
 
 private:
     struct Impl;

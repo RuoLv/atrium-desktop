@@ -3,6 +3,7 @@
 #include "log.h"
 #include "settings.h"
 #include "shell/desktop_agent_ipc.h"
+#include "shell/drop_paths.h"
 #include "shell/pipe_io.h"
 #include "shell/process_integrity.h"
 #include "shell/tray_host.h"
@@ -441,40 +442,39 @@ private:
 struct AgentDropTarget : winrt::implements<AgentDropTarget, IDropTarget> {
     DesktopAgentHostApp* app = nullptr;
     uint64_t barId = 0;
-    bool hasFiles = false;
     bool inDrag = false;
-    std::wstring lastKey;
+    bool folder = false;
+    std::vector<std::wstring> paths;
 
     AgentDropTarget(DesktopAgentHostApp* owner, uint64_t id) : app(owner), barId(id) {}
     void ResetDrag()
     {
-        hasFiles = false;
         inDrag = false;
-        lastKey.clear();
+        folder = false;
+        paths.clear();
     }
-    void EvalEffect(POINTL pt, DWORD* effect)
+    // The key under the pointer, empty where the drag is not taken; the folder stacks (kStacksKey) take folders.
+    std::wstring Target(POINTL pt) const
     {
-        const AgentDragOverResult res = (hasFiles && app) ? app->QueryDragOver(POINT{pt.x, pt.y}) : AgentDragOverResult{};
-        lastKey = res.key;
-        *effect = (hasFiles && res.allow && !res.key.empty()) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+        const AgentDragOverResult res = !paths.empty() && app ? app->QueryDragOver(POINT{pt.x, pt.y}) : AgentDragOverResult{};
+        return res.allow && (res.key != kStacksKey || folder) ? res.key : std::wstring();
     }
     HRESULT __stdcall DragEnter(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override
     {
         if (!effect)
             return E_INVALIDARG;
-        FORMATETC fe{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-        hasFiles = data && data->QueryGetData(&fe) == S_OK;
+        paths = DropPaths(data, kMaxAgentDropPaths, kMaxAgentPathLength);
+        folder = std::ranges::any_of(paths, IsFolderPath);
         inDrag = true;
         if (app)
             app->EnsureDropPollActive();
-        EvalEffect(pt, effect);
-        return S_OK;
+        return DragOver(0, pt, effect);
     }
     HRESULT __stdcall DragOver(DWORD, POINTL pt, DWORD* effect) override
     {
         if (!effect)
             return E_INVALIDARG;
-        EvalEffect(pt, effect);
+        *effect = Target(pt).empty() ? DROPEFFECT_NONE : DROPEFFECT_COPY;
         return S_OK;
     }
     HRESULT __stdcall DragLeave() override
@@ -484,43 +484,19 @@ struct AgentDropTarget : winrt::implements<AgentDropTarget, IDropTarget> {
             app->NotifyDragLeave(barId);
         return S_OK;
     }
-    HRESULT __stdcall Drop(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override
+    HRESULT __stdcall Drop(IDataObject*, DWORD, POINTL pt, DWORD* effect) override
     {
         if (!effect)
             return E_INVALIDARG;
-        auto reject = [&] {
-            *effect = DROPEFFECT_NONE;
-            return S_OK;
-        };
-        const bool files = hasFiles;
+        *effect = DROPEFFECT_NONE;
+        const std::wstring key = Target(pt);
+        const std::vector<std::wstring> dropped = std::move(paths);
         ResetDrag();
         if (!app)
-            return reject();
-        const AgentDragOverResult res = files ? app->QueryDragOver(POINT{pt.x, pt.y}) : AgentDragOverResult{};
+            return S_OK;
         app->NotifyDragLeave(barId);
-        FORMATETC fe{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-        STGMEDIUM sm{};
-        if (!files || !res.allow || res.key.empty() || !data || FAILED(data->GetData(&fe, &sm)))
-            return reject();
-        std::vector<std::wstring> paths;
-        if (auto* drop = static_cast<HDROP>(GlobalLock(sm.hGlobal))) {
-            const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
-            for (UINT i = 0; i < count && paths.size() < kMaxAgentDropPaths; ++i) {
-                const UINT len = DragQueryFileW(drop, i, nullptr, 0);
-                if (len == 0 || len > kMaxAgentPathLength)
-                    continue;
-                std::wstring path(len + 1, L'\0');
-                if (const UINT copied = DragQueryFileW(drop, i, path.data(), static_cast<UINT>(path.size())); copied > 0 && copied <= kMaxAgentPathLength) {
-                    path.resize(copied);
-                    paths.push_back(std::move(path));
-                }
-            }
-            GlobalUnlock(sm.hGlobal);
-        }
-        ReleaseStgMedium(&sm);
-        if (paths.empty())
-            return reject();
-        *effect = app->NotifyDropFiles(barId, res.key, paths) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+        if (!key.empty() && app->NotifyDropFiles(barId, key, dropped))
+            *effect = DROPEFFECT_COPY;
         return S_OK;
     }
 };

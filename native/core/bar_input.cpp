@@ -368,8 +368,7 @@ LRESULT Bar::OnInput(HWND h, UINT m, WPARAM w, LPARAM l)
             RefreshDisplays();
         else
             Relayout();
-        if (beforeMon &&
-            (hmonitor_ != beforeMon || !EqualRect(&monitor_, &beforeRect) || scale_ != beforeScale || edge_ != beforeEdge || settings_.taskbarApps != L"all"))
+        if (beforeMon && (hmonitor_ != beforeMon || !EqualRect(&monitor_, &beforeRect) || scale_ != beforeScale || edge_ != beforeEdge || view_.apps != L"all"))
             GuardStacking(L"display");
         return 0;
     }
@@ -544,10 +543,12 @@ void Bar::EndDrag(bool commit)
 std::wstring Bar::FileDragOver(POINT screen)
 {
     onInteract();
+    const RECT glass = BarRect();
+    const bool onBar = PtInRect(&glass, screen);
     ScreenToClient(input_, &screen);
-    std::wstring key = HitTest(LayoutPoint(screen));
-    if (IsEntry(key))
-        key.clear();
+    // An app, or anywhere else on the glass the folder stacks.
+    const std::wstring hit = HitTest(LayoutPoint(screen));
+    const std::wstring key = !hit.empty() && !IsEntry(hit) ? hit : onBar ? std::wstring(kStacksKey) : std::wstring();
     if (key != fileHoverKey_) {
         fileHoverKey_ = key;
         scene_.hoverKey = key;
@@ -580,7 +581,7 @@ bool Bar::ApplyRemoteFileDragOver(POINT screen, std::wstring& keyOut)
     if (!visible_ || tucked_ || slidOut_)
         return false;
     keyOut = FileDragOver(screen);
-    return !keyOut.empty() && canOpenFiles && canOpenFiles(keyOut);
+    return keyOut == kStacksKey || (!keyOut.empty() && canOpenFiles && canOpenFiles(keyOut));
 }
 
 void Bar::ApplyRemoteFileDragLeave()
@@ -592,7 +593,7 @@ void Bar::ApplyRemoteFileDragLeave()
 void Bar::ApplyRemoteDropFiles(const std::wstring& key, const std::vector<std::wstring>& files)
 {
     FileDragLeave();
-    if (!key.empty() && !files.empty() && (!canOpenFiles || canOpenFiles(key)) && onDropFiles)
+    if (!key.empty() && !files.empty() && (key == kStacksKey || !canOpenFiles || canOpenFiles(key)) && onDropFiles)
         onDropFiles(key, files);
 }
 
@@ -638,7 +639,8 @@ void Bar::WatchPointer()
         UpdateAutoHide();
         return;
     }
-    if (InEdgeRevealZone(edge_, p, window_, monitor_, scene_.bar, summonPx) || dragging_ || (keepShown && keepShown()) || now < summonGraceUntil_) {
+    if (InEdgeRevealZone(edge_, p, window_, monitor_, scene_.bar, summonPx) || dragging_ || (keepShown && keepShown()) || (previewOpen && previewOpen()) ||
+        now < summonGraceUntil_) {
         leftAt_ = 0;
         return;
     }

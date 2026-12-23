@@ -64,6 +64,7 @@ struct TrayIcon {
     std::optional<tray::TargetKey> explorerTarget; // strict 1-to-1 Explorer binding for hosted fallback
     std::wstring packageFamily;                    // lower-case MSIX package family name when known
     bool trustedIdentity = true;                   // false when exe is borrowed solely for display fallback
+    HWND hostWindow = nullptr; // callback owner, which can exit before the tray host's next prune
     tray::TargetKey Target() const { return {shell, runtimeId, recordId, exe, tip}; }
     tray::TargetKey ActionTarget() const { return explorerTarget.value_or(Target()); }
 };
@@ -125,6 +126,8 @@ inline bool IconMatchesTrustedExe(const TrayIcon& icon, const std::wstring& lowe
     return icon.trustedIdentity && !icon.exe.empty() && (FoldCase(icon.exe) == lowerExe || FinalPathFolded(icon.exe) == FinalPathFolded(lowerExe));
 }
 
+bool CanOpenExistingIcon(const TrayIcon& icon);
+
 inline const TrayIcon* SelectOpenExistingIcon(const std::vector<TrayIcon>& current, const std::wstring& lowerExe, DWORD preferredPid, bool allowOtherPid = true)
 {
     // A stored Explorer registration may have no button. Prefer a live callback
@@ -135,7 +138,7 @@ inline const TrayIcon* SelectOpenExistingIcon(const std::vector<TrayIcon>& curre
     };
     const TrayIcon* chosen = nullptr;
     for (const TrayIcon& icon : current) {
-        if (!IconMatchesTrustedExe(icon, lowerExe))
+        if (!IconMatchesTrustedExe(icon, lowerExe) || !CanOpenExistingIcon(icon))
             continue;
         const DWORD iconPid = icon.pid ? icon.pid : tray::RecordPid(icon.recordId);
         if (preferredPid && !allowOtherPid && iconPid != preferredPid)
@@ -257,7 +260,7 @@ inline bool SameTrayIcon(const TrayIcon& a, const TrayIcon& b)
            a.inkedOnLight == b.inkedOnLight && a.promoted == b.promoted && a.index == b.index && a.runtimeId == b.runtimeId && a.shell == b.shell &&
            a.matchMethod == b.matchMethod && a.fromRecord == b.fromRecord && a.recordId == b.recordId && a.hostKey == b.hostKey && a.pid == b.pid &&
            a.appTooltip == b.appTooltip && a.flashing == b.flashing && a.order == b.order && a.exeOrdinal == b.exeOrdinal &&
-           a.explorerTarget == b.explorerTarget && a.packageFamily == b.packageFamily && a.trustedIdentity == b.trustedIdentity;
+           a.explorerTarget == b.explorerTarget && a.packageFamily == b.packageFamily && a.trustedIdentity == b.trustedIdentity && a.hostWindow == b.hostWindow;
 }
 
 template<class InkCache> inline TrayIcon BuildHostedIcon(const HostIcon& h, const tray::HostedEntry& entry, const TrayIcon* displayFb, const TrayIcon* targetFb,
@@ -269,6 +272,7 @@ template<class InkCache> inline TrayIcon BuildHostedIcon(const HostIcon& h, cons
     const TrayIcon* identityFb = !canSendHosted ? (targetFb ? targetFb : displayFb) : nullptr;
     TrayIcon t{entry.tip, hasExe ? h.exe : (displayFb ? displayFb->exe : std::wstring{})};
     t.hostKey = canSendHosted ? h.key : std::wstring{};
+    t.hostWindow = canSendHosted ? h.hwnd : nullptr;
     t.pid = h.pid;
     t.appTooltip = h.version >= 4 && !h.showTip;
     t.flashing = h.flashUntil > now;
@@ -288,6 +292,7 @@ template<class InkCache> inline TrayIcon BuildHostedIcon(const HostIcon& h, cons
         t.shell = identityFb->shell;
         t.runtimeId = identityFb->runtimeId;
         t.promoted = identityFb->promoted;
+        t.fromRecord = identityFb->fromRecord;
         t.matchMethod = identityFb->matchMethod;
         t.explorerTarget = identityFb->Target();
     } else {
@@ -451,7 +456,7 @@ private:
     void RunRefreshJob(WorkerState& ws, const tray::ShellSession& session, ULONGLONG findStart);
     void RunMetaJob(const std::vector<std::wstring>& exes);
     void EnqueueMetaJobLocked(std::vector<std::wstring> exes);
-    void RebuildSnapshot(bool forceNotify);
+    void RebuildSnapshot(bool forceNotify, std::optional<bool> shellAvailable = std::nullopt);
     bool ClickHosted(const TrayIcon& icon, tray::HostAction action, RECT cell = {}, bool allowProgramWake = false);
     void EnqueueUrgent(Job job);
     bool DispatchRemote(Job& job);

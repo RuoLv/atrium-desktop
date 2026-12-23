@@ -22,14 +22,23 @@ class WeChatSource;
 
 bool TrayIconMatchesNotice(const TrayIcon& icon, const Notice& n);
 
-enum class NoticeAppRoute { OpenSystemNotificationCenter, ActivateTitleWindow, WeChatOpenChat, ClickTrayIcon, ShowAppWindow, ActivateAumid, ShellOpen };
+enum class NoticeAppRoute {
+    OpenStartupApps,
+    OpenSystemNotificationCenter,
+    ActivateTitleWindow,
+    WeChatOpenChat,
+    ClickTrayIcon,
+    ShowAppWindow,
+    ActivateAumid,
+    ShellOpen
+};
 
 struct NoticeAppRouteInput {
     bool hasMatchingTitleWindow = false, isWeChatChat = false, hasTrayIcon = false, trayFlashing = false, hasAppWindow = false, isPackagedAumid = false,
-         openSystemNotificationCenter = false;
+         systemNotice = false;
 };
 
-bool ShouldOpenSystemNotificationCenter(std::wstring_view source, std::wstring_view appId);
+bool IsSystemNotice(std::wstring_view source, std::wstring_view appId);
 bool NoticeMatchesExecutable(std::wstring_view foldedAppId, const std::wstring& exe);
 NoticeAppRoute ChooseNoticeAppRoute(const NoticeAppRouteInput& in, std::wstring_view foldedAppId = {});
 

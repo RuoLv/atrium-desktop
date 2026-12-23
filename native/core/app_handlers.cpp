@@ -146,11 +146,7 @@ void HandleTrayCallback(WPARAM w, LPARAM l)
     }
     case NIN_SELECT:
     case NIN_KEYSELECT:
-    case WM_LBUTTONDBLCLK:
-        if (g_app.widgets)
-            g_app.widgets->ClearAddTarget();
-        OpenSettings();
-        return;
+    case WM_LBUTTONDBLCLK: OpenSettings(); return;
     default: break;
     }
 }
@@ -474,8 +470,8 @@ void HandleStatusMessage(LPARAM l)
 
 LRESULT HandleAddWidgetMessage(WPARAM w, LPARAM l)
 {
-    const bool valid = w <= WPARAM(WidgetKind::DeskApps) && l >= 0 && l <= LPARAM(WidgetSize::Large);
-    return valid && g_app.widgetsOn && g_app.widgets->Add(WidgetKind(w), WidgetSize(l)) ? 1 : 0;
+    const bool valid = w <= WPARAM(WidgetKind::WeatherCalendar) && l >= 0 && l <= LPARAM(WidgetSize::Large);
+    return valid && g_app.widgetsOn && g_app.widgets->Add(WidgetKind(w), WidgetSize(l), {}, g_app.server->TakeWidgetOptions()) ? 1 : 0;
 }
 
 void HandleCatalogMessage(bool listChanged)
@@ -931,8 +927,6 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
     case WM_OPEN_SETTINGS:
     case WM_OPEN_SETTINGS_QUEUED:
         return DispatchOpenSettingsMessage(m, g_app.openSettingsQueue, [](bool quiet, const wchar_t* target) {
-            if (g_app.widgets)
-                g_app.widgets->ClearAddTarget();
             if (quiet)
                 OpenSettingsQuiet(target);
             else
@@ -957,6 +951,7 @@ bool HandleUiAndStatusMessage(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT& resul
     case WM_STATUS: HandleStatusMessage(l); return true;
     case WM_TRAY_ICONS: HandleTrayIconsMessage(h, w); return true;
     case WM_ATRIUM_ADD_WIDGET: result = HandleAddWidgetMessage(w, l); return true;
+    case WM_ATRIUM_SET_WIDGET: result = g_app.widgets->SetOptions(g_app.server->TakeWidgetOptions()) ? 1 : 0; return true;
     case WM_ATRIUM_PICK_APPS: PickAppsForSettings(uint64_t(w), PickPurpose(l)); return true;
     case WM_ATRIUM_SETTINGS: ApplySettings(g_app.server->Current()); return true;
     case WM_ICON_PACK_READY: HandleIconPackReadyMessage(); return true;

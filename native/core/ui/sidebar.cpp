@@ -111,8 +111,7 @@ void Sidebar::StopClipboard()
 void Sidebar::Configure(const Options& o)
 {
     const Options was = std::exchange(options_, o);
-    const bool sideChanged = onLeft_ != o.onLeft;
-    onLeft_ = o.onLeft;
+    const bool sideChanged = surface_.Visible() && o.onLeftAt(MonitorFromWindow(surface_.Hwnd(), MONITOR_DEFAULTTONEAREST)) != std::optional(onLeft_);
     radius_ = o.radius > 0.f ? std::min(o.radius, sidebar::kRadius) : sidebar::kRadius;
     config_.enabled = o.sections;
     if (!o.sections[0] && !o.sections[1] && !o.sections[2])
@@ -157,7 +156,7 @@ void Sidebar::Configure(const Options& o)
         recentWatcher_.reset();
     }
 
-    if (!was.enabled || sideChanged) {
+    if (!was.enabled) {
         edgeDwell_.Reset();
         edgeMonitor_ = nullptr;
         SetTimer(surface_.Hwnd(), kEdgePollTimer, 60, nullptr);
@@ -176,6 +175,10 @@ void Sidebar::Open(RECT work, HWND previous, RevealMode mode)
 {
     if (!options_.enabled)
         return;
+    const std::optional<bool> onLeft = options_.onLeftAt(MonitorFromRect(&work, MONITOR_DEFAULTTONEAREST));
+    if (!onLeft)
+        return;
+    onLeft_ = *onLeft;
     KillTimer(surface_.Hwnd(), kPasteSendTimer);
     if (previous != surface_.Hwnd())
         previous_ = previous;
@@ -331,7 +334,8 @@ void Sidebar::PollEdgeSummon()
     if (!GetCursorPos(&pt))
         return;
     const HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONULL);
-    if (!mon) {
+    const std::optional<bool> onLeft = mon ? options_.onLeftAt(mon) : std::nullopt;
+    if (!onLeft) {
         edgeDwell_.Reset();
         edgeCooldown_ = false;
         return;
@@ -340,7 +344,7 @@ void Sidebar::PollEdgeSummon()
     if (!GetMonitorInfoW(mon, &mi))
         return;
 
-    const BarEdge edge = onLeft_ ? BarEdge::Left : BarEdge::Right;
+    const BarEdge edge = *onLeft ? BarEdge::Left : BarEdge::Right;
     const float scale = PopupScale(mi.rcWork);
     const int stripPx = EdgeSummonThicknessPx(options_.remoteVisible, scale);
     if (!InEdgeSummonZone(edge, pt, mi.rcMonitor, stripPx)) {
@@ -353,7 +357,7 @@ void Sidebar::PollEdgeSummon()
         return;
 
     // Outer display edge only: ignore edges bordering another connected monitor.
-    const POINT outerProbe = onLeft_ ? POINT{mi.rcMonitor.left - 1, pt.y} : POINT{mi.rcMonitor.right, pt.y};
+    const POINT outerProbe = *onLeft ? POINT{mi.rcMonitor.left - 1, pt.y} : POINT{mi.rcMonitor.right, pt.y};
     if (MonitorFromPoint(outerProbe, MONITOR_DEFAULTTONULL) != nullptr) {
         edgeDwell_.Reset();
         return;

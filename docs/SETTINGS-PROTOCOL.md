@@ -63,7 +63,7 @@
 | `quotaUrl` | string | | `""` | 菜单栏的额度条目（`menuBarItems` 中的 `quota`）查询的 API 地址：每 5 秒 GET 一次，带 `Authorization: Bearer quotaToken` 与 `new-api-user: quotaUser` 请求头，把响应中的 `data.quota / 10000` 作为剩余 Credits 显示（未知时显示 `--`）；为空时不请求 |
 | `quotaToken` | string | | `""` | 上面请求的 Bearer 令牌（`Authorization` 头）；为空时不发送 |
 | `quotaUser` | string | | `""` | 上面请求的 `new-api-user` 请求头的值（例如 New API 的用户 ID）；为空时不发送 |
-| `controlRows` | string[] | 每行 `格局:模块,模块,…`；格局 `wide`（一块整行宽磁贴）/ `pair`（两块磁贴）/ `left`（磁贴在左、两个圆形按钮）/ `right`（两个圆形按钮、磁贴在右）/ `four`（四个圆形按钮）；模块 `stage` / `energysaver` / `darkmode` / `hotspot` / `dnd` / `airplane` / `hideicons` / `vpn` / `screenshot` / `record` / `calculator` / `settings`，空着的格子写空 | `["wide:stage"]` | 控制中心的可选模块，排在投屏下面、亮度上面，一行四格，最多 8 行。放在圆形格子里的模块显示为只有图标的圆形按钮，放在磁贴格子里的显示为磁贴（图标、名称和状态）。台前调度、节电模式、深色模式、移动热点、勿扰模式、飞行模式、隐藏桌面图标是开关；VPN 打开控制中心自己的 VPN 页，列出系统的 VPN 连接，可以就地连接或断开；截屏、录屏（截图工具）、计算器、设置（Windows 设置）是按下即打开的动作。格子没填满的行绘制时收拢：剩一个是整行宽磁贴，两个是两块磁贴，三个是一块磁贴加两个圆形按钮，全空的行不画。未知格局的行丢弃，多出的格子截掉、缺的补空；未知模块和已出现过的模块（每个模块只能出现一次）置空；旧的 `nightlight` 读作 `darkmode`。没有此键但有旧的 `controlModules`（模块列表）时，按两个一行读成 `pair`，单出来的一个读成 `wide`。Wi-Fi、蓝牙、电池、投屏、亮度和声音固定显示，不在此列 |
+| `controlRows` | string[] | 每行 `格局:模块,模块,…`；格局 `wide`（一块整行宽磁贴）/ `pair`（两块磁贴）/ `left`（磁贴在左、两个圆形按钮）/ `right`（两个圆形按钮、磁贴在右）/ `four`（四个圆形按钮）；模块 `stage` / `energysaver` / `darkmode` / `hotspot` / `dnd` / `airplane` / `hideicons` / `vpn` / `studio` / `screenshot` / `record` / `livecaptions` / `calculator` / `settings`，空着的格子写空 | `["wide:stage"]` | 控制中心的可选模块，排在投屏下面、亮度上面，一行四格，最多 8 行。放在圆形格子里的模块显示为只有图标的圆形按钮，放在磁贴格子里的显示为磁贴（图标、名称和状态）。台前调度、节电模式、深色模式、移动热点、勿扰模式、飞行模式、隐藏桌面图标是开关；VPN 打开控制中心自己的 VPN 页，列出系统的 VPN 连接，可以就地连接或断开；`studio` 打开工作室效果页，截屏、录屏（截图工具）、实时字幕、计算器、设置（Windows 设置）是按下即打开的动作。格子没填满的行绘制时收拢：剩一个是整行宽磁贴，两个是两块磁贴，三个是一块磁贴加两个圆形按钮，全空的行不画。未知格局的行丢弃，多出的格子截掉、缺的补空；未知模块和已出现过的模块（每个模块只能出现一次）置空；旧的 `nightlight` 读作 `darkmode`。没有此键但有旧的 `controlModules`（模块列表）时，按两个一行读成 `pair`，单出来的一个读成 `wide`。Wi-Fi、蓝牙、电池、投屏、亮度和声音固定显示，不在此列 |
 | `controlButtonSize` | number | 56–70 | 60 | 控制中心圆形按钮的直径（DIP，整数，超出范围截断）；所在的行高 70，圆形按钮在格子里水平、垂直都居中 |
 | `iconSize` | number | 16–64 DIP | 30 | 任务栏图标边长 |
 | `iconSpacing` | number | 2–40 DIP | 5 | 相邻图标底板之间的间距，应用图标与右侧的托盘、状态、时钟、通知等入口一同排布；图标太多、栏放不下时仍会先收紧这个间距，再收窄底板，最后才收进溢出入口 |
@@ -108,7 +108,8 @@
 | `folderStackMax` | number | 4–24 | 8 | 文件夹叠放一次最多显示的项目数量（整数，超出范围截断） |
 | `folderStacks` | string[] | 最多 32 项 | `[]` | 文件夹叠放包含的文件夹路径列表，每项去除首尾 ASCII 空白并丢弃空项 |
 | `folderStackFiles` | string[] | 最多 32 项 | `[]` | 文件夹叠放包含的文件路径列表，每项去除首尾 ASCII 空白并丢弃空项 |
-| `dockDisplayMode` | string | `primary` / `follow` / `fixed` / `all` | `follow` | 单个 Dock 在其他屏幕底边停留后唤出（默认，只有接了两块以上屏幕时才查看指针）；仅主屏；固定屏幕；或每个扩展显示器常驻一条任务栏 |
+| `displays` | object[] | 最多 32 项，按非空设备接口 `id` 去重，保留首项 | 旧设置可省略 | 每屏可选 `taskbar`、`right`、`menuBar`、`sidebar`、`sidebarOnLeft`、`stage`、`stageRight`、`widgets`、`widgetsOnRight` 布尔值，以及 `barEdge`（bottom/top/left/right）、`apps`（all/window）。缺省时主屏显示全部已启用模块，副屏默认仅显示小组件和侧边栏。方向继承模块设置，台前调度与侧边栏分居两侧。空数组表示采用默认布局。只在已拔出的屏幕上启用时，主屏临时接管，重连后恢复。所有屏幕都关闭 Dock 时保留系统任务栏。 |
+| `dockDisplayMode` | string | `primary` / `follow` / `fixed` / `all` | `follow` | `follow` 在各屏设置的边缘停留后唤出同一条 Dock，`all` 按各屏配置显示。旧版 `primary`、`fixed` 在首次启动时迁移。 |
 | `dockDisplayDelay` | number | 100–2000 ms | 450 | 跨屏唤出的连续停留时间；拖动图标、文件或使用弹出面板时不切屏 |
 | `dockDisplay` | string | 显示器设备接口 ID，或空字符串 | `""` | `fixed` 模式的目标；空值跟随系统主屏；断开后临时使用主屏，保留 ID 供重连恢复 |
 | `desktopDisplay` | string | 显示器设备接口 ID，或空字符串 | `""` | `widgetDisplayMode` 为 `desktop` 时小组件以及 `stageDisplayMode` 为 `desktop` 时台前调度使用的屏幕，独立于 Dock；空值跟随系统主屏；切换前恢复原屏幕中台前调度收起的窗口 |
@@ -208,7 +209,8 @@
 | `{"op":"preview","settings":{…}}` | `{"op":"ok"}` | 只改内存，立即重绘；可只发部分键 |
 | `{"op":"commit","instanceId":"…","expectedRevision":1,"settings":{…}}` | `{"op":"ok","instanceId":"…","revision":2,"warning":…}`（`warning` 可省）、`{"op":"conflict","instanceId":"…","revision":2,"saved":{…},"current":{…},"message":"settings changed since last read"}` 或 `{"op":"error","message":…}` | 仅当请求中的 `instanceId` 与 `expectedRevision`（若有）均与当前服务端一致时才写盘并递增 `revision`；否则拒绝覆盖并返回 `conflict` 与最新快照（旧客户端不带这两个字段时保持兼容）。文件已保存但自启修改失败时仍返回 `ok` 与 `warning`，界面接受保存快照并显示警告 |
 | `{"op":"cancel"}` | `{"op":"ok"}` | 恢复到已保存值 |
-| `{"op":"add-widget","kind":"clock","size":"small"}` | `{"op":"ok"}` 或 `{"op":"error","message":…}` | 添加小组件并保存布局；不改变设置预览租约 |
+| `{"op":"add-widget","kind":"clock","size":"small","options":{"display":"…"}}` | `{"op":"ok"}` 或 `{"op":"error","message":…}` | 在目标屏幕添加小组件并保存布局。可省略 options，省略时使用默认屏幕。 |
+| `{"op":"set-widget","options":{"id":"a12b34cd","lunar":false}}` | `{"op":"ok"}` 或 `{"op":"error","message":…}` | 按 ID 整体替换单个小组件的选项，立即保存。两种操作均不改变设置预览租约。 |
 | `{"op":"pick-apps","for":"menubar"}` | `{"op":"ok","id":1}` 或 `{"op":"error","message":…}` | 在启动台里挑选应用（`for`：`menubar` 菜单栏上的应用，`stage` 台前调度不管理的应用），复用给分区添加应用的选择界面；立即返回挑选的 `id`，结果用 `pick-result` 取 |
 | `{"op":"pick-result","id":1}` | `{"op":"pending"}`、`{"op":"ok","apps":[{"name","path","args","aumid","exe","stageEntry"}…]}`、`{"op":"cancelled","apps":[]}` 或 `{"op":"error","message":"unknown pick"}` | 挑选的结果：还在挑选时为 `pending`；点“完成”后返回所选应用（原本已选的在前，其余按勾选顺序），每项含固定用的字段、程序路径 `exe`，以及台前调度排除列表使用的 `stageEntry`（程序文件名，打包应用为包名前缀）；取消、按 Esc 或关闭启动台为 `cancelled`。结果只能取一次 |
 
@@ -216,7 +218,13 @@
 
 短请求自进入客户端起有 5 秒总期限，包含等待信号量、写入、刷新和读取。超时会取消本连接、释放排队请求；窗口关闭也取消在途操作。连接中断后的提交不会自动退回离线写入或当作成功；重新连接并读取 state 后核对保存结果。回复上限为 1 MiB。
 
-向 UI 发送 add-widget 内部消息前，把名称解析成 WidgetKind / WidgetSize 两个值类型；SendMessageTimeout 超时后不留下局部字符串指针。
+### 小组件选项（Widget options）
+
+`widgets.json` 用八位十六进制 `id` 标识每个小组件。添加时可指定 `display`，编辑时保留原有位置和内容。选项中省略的值恢复默认。
+
+- `cities` 为世界时钟城市列表。单独设置的 `place` 包含 `mode`（auto/manual）、`country`、`region`、`city`、`coords`、`timezone`，省略时使用共享位置。
+- `metrics` 从 cpu、gpu、memory、disk 中按顺序选择至多三项，`drive` 是盘符（如 `D:`），缺省使用系统盘。
+- 照片使用 `folder` 和 `photoMinutes`（0–1440，默认 10，0 表示不轮换）。日历的 `lunar` 默认开启，文件或应用的 `hideNames` 默认关闭。
 
 Core 自己也会改设置（栏的右键菜单、控制中心里的开关，例如台前调度），改后同样写入设置文件。Settings 监视这个文件，变化后用 `get` 重新读取：已保存值里变了的键同步到界面，用户在 Settings 里尚未保存的其他修改保留，并重新发送预览。
 

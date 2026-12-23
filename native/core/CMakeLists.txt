@@ -198,6 +198,13 @@ add_library(atrium_core_lib STATIC
     shell/monitor_history.cpp
     shell/quota_monitor.cpp
     shell/system_monitor.cpp
+    shell/gpu_engines.cpp
+    shell/program_info.cpp
+    shell/app_usage.cpp
+    shell/battery_info.cpp
+    ui/control_system.cpp
+    ui/control_studio.cpp
+    shell/studio_effects.cpp
     shell/logon_task.cpp
     ui/window_peek.cpp
     ui/window_preview.cpp
@@ -236,7 +243,9 @@ target_link_libraries(atrium_core_lib PUBLIC
     atrium_index
     windowsapp d3d11 dxgi dxguid dcomp d2d1 dwrite shcore user32 gdi32 shell32 ole32
     dwmapi version propsys shlwapi xmllite oleaut32 uuid imm32 powrprof wlanapi windowscodecs winhttp setupapi taskschd
-    iphlpapi pdh advapi32 comctl32 icu wbemuuid secur32 winsqlite3 bcrypt dxva2 wtsapi32 rasapi32 bthprops)
+    iphlpapi pdh advapi32 comctl32 icu wbemuuid secur32 winsqlite3 bcrypt dxva2 wtsapi32 rasapi32 bthprops mfplat mf mfuuid delayimp)
+# Media Foundation is not on every Windows (the N editions): only loaded for the camera's effects.
+target_link_options(atrium_core_lib PUBLIC /DELAYLOAD:mfplat.dll /DELAYLOAD:mf.dll)
 
 add_executable(atrium_core WIN32 main.cpp app_launch.cpp app_runtime.cpp app_bars.cpp app_menubar.cpp app_handlers.cpp core.rc core.manifest)
 # build/win-x64/<Config>/Atrium.exe

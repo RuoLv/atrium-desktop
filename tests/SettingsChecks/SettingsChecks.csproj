@@ -11,6 +11,8 @@
     <Compile Include="../../settings/Atrium.Settings/BitsTransfer.cs" Link="BitsTransfer.cs" />
     <Compile Include="../../settings/Atrium.Settings/ControlRows.cs" Link="ControlRows.cs" />
     <Compile Include="../../settings/Atrium.Settings/CoreClient.cs" Link="CoreClient.cs" />
+    <Compile Include="../../settings/Atrium.Settings/DesktopWidget.cs" Link="DesktopWidget.cs" />
+    <Compile Include="../../settings/Atrium.Settings/DisplaySetup.cs" Link="DisplaySetup.cs" />
     <Compile Include="../../settings/Atrium.Settings/DesktopDisplay.cs" Link="DesktopDisplay.cs" />
     <Compile Include="../../settings/Atrium.Settings/GameFinder.Parsers.cs" Link="GameFinder.Parsers.cs" />
     <Compile Include="../../settings/Atrium.Settings/IconPackCatalog.cs" Link="IconPackCatalog.cs" />

@@ -7,7 +7,16 @@
 
 namespace atrium {
 
-inline bool WidgetNeedsMinuteRefresh(WidgetKind kind) { return kind == WidgetKind::Clock || kind == WidgetKind::Digital || kind == WidgetKind::Calendar; }
+inline bool WidgetNeedsMinuteRefresh(WidgetKind kind)
+{
+    return kind == WidgetKind::Clock || kind == WidgetKind::Digital || kind == WidgetKind::Calendar || kind == WidgetKind::WeatherCalendar;
+}
+
+inline bool WidgetNeedsForecast(WidgetKind kind, const WidgetLocationConfig& location)
+{
+    const bool clock = kind == WidgetKind::Clock || kind == WidgetKind::Digital;
+    return ShowsWeather(kind) || (clock && location.manual && location.timezone.empty());
+}
 
 inline bool ShouldSampleDisk(bool sampledOnce, ULONGLONG nowMs, ULONGLONG lastSampleMs, ULONGLONG intervalMs = 30000)
 {

@@ -9,6 +9,7 @@
 #include "../posted.h"
 #include "shell/displays.h"
 #include "shell/media_session.h"
+#include "shell/system_monitor.h"
 #include "ui/now_playing_card.h"
 
 #include <ole2.h>
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 
@@ -36,6 +38,17 @@ HWND CreateLayerHelper(HINSTANCE instance, DWORD exStyle, const wchar_t* title)
     wc.lpszClassName = kClass;
     RegisterClassExW(&wc);
     return CreateWindowExW(exStyle, kClass, title, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
+}
+
+WeatherLocationOverride WeatherPlace(const WidgetLocationConfig& place)
+{
+    WeatherLocationOverride ov{.manual = place.manual, .country = place.country, .region = place.region, .city = place.city};
+    double lat = 0, lon = 0;
+    if (ParseWeatherCoords(place.coords, lat, lon)) {
+        ov.lat = lat;
+        ov.lon = lon;
+    }
+    return ov;
 }
 
 bool HasDropFiles(IDataObject* data)
@@ -162,7 +175,7 @@ DesktopWidgets::DesktopWidgets(HINSTANCE instance)
     ParkTopmostFloor();
     world_.city = LocalCity();
     world_.lunar = &lunar_;
-    world_.weather = weather_->Latest(); // the last one, until the first fetch
+    sharedWeather_ = weather_->Latest(); // the last one, until the first fetch
     world_.network = network_.get();
 }
 
@@ -183,23 +196,14 @@ void DesktopWidgets::SetMaterial(WidgetMaterial material)
 
 void DesktopWidgets::SetLocation(const WidgetLocationConfig& location)
 {
-    WeatherLocationOverride ov;
-    ov.manual = location.manual;
-    ov.country = location.country;
-    ov.region = location.region;
-    ov.city = location.city;
-    double lat = 0, lon = 0;
-    if (ParseWeatherCoords(location.coords, lat, lon)) {
-        ov.lat = lat;
-        ov.lon = lon;
-    }
-    if (location == location_ && WeatherCacheMatches(world_.weather, ov, LanguageIsEnglish()))
+    const WeatherLocationOverride ov = WeatherPlace(location);
+    if (location == location_ && WeatherCacheMatches(sharedWeather_, ov, LanguageIsEnglish()))
         return;
     const bool wasUsingOffset = location_.manual && location_.timezone.empty();
     location_ = location;
     if (weather_) {
         weather_->SetLocation(ov);
-        world_.weather = weather_->Latest();
+        sharedWeather_ = weather_->Latest();
     }
     world_.city = ResolveWidgetCity();
     if (enabled_ && wasUsingOffset != (location_.manual && location_.timezone.empty()))
@@ -207,45 +211,92 @@ void DesktopWidgets::SetLocation(const WidgetLocationConfig& location)
     InvalidateKind(WidgetKind::Clock);
     InvalidateKind(WidgetKind::Digital);
     InvalidateKind(WidgetKind::Weather);
+    InvalidateKind(WidgetKind::WeatherCalendar);
 }
 
-SYSTEMTIME DesktopWidgets::ResolveWidgetClockTime() const
+SYSTEMTIME DesktopWidgets::ResolveWidgetClockTime(const Widget* w) const
 {
+    const bool own = w && w->content.location;
+    const WidgetLocationConfig& place = own ? *w->content.location : location_;
+    const Weather& weather = own ? w->forecast : sharedWeather_;
     SYSTEMTIME out{};
-    if (location_.manual) {
-        if (ResolveWidgetTimeZone(location_.timezone, out))
+    if (place.manual) {
+        if (ResolveWidgetTimeZone(place.timezone, out))
             return out;
-        if (world_.weather.hasUtcOffset) {
+        if (weather.hasUtcOffset) {
             SYSTEMTIME utc{};
             GetSystemTime(&utc);
-            return ApplyUtcOffsetSeconds(utc, world_.weather.utcOffsetSeconds);
+            return ApplyUtcOffsetSeconds(utc, weather.utcOffsetSeconds);
         }
     }
     GetLocalTime(&out);
     return out;
 }
 
-std::wstring DesktopWidgets::ResolveWidgetCity() const
+std::wstring DesktopWidgets::ResolveWidgetCity(const Widget* w) const
 {
-    if (location_.manual && !location_.city.empty())
-        return location_.city;
-    if (!world_.weather.city.empty())
-        return world_.weather.city;
+    const bool own = w && w->content.location;
+    const WidgetLocationConfig& place = own ? *w->content.location : location_;
+    const Weather& weather = own ? w->forecast : sharedWeather_;
+    if (place.manual && !place.city.empty())
+        return place.city;
+    if (!weather.city.empty())
+        return weather.city;
     return LocalCity();
+}
+
+// Its own place needs a forecast of its own: for the weather, and for a clock in a city whose time
+// zone is not known (the forecast tells its offset).
+void DesktopWidgets::SyncOwnWeather(Widget& w)
+{
+    const bool needed = enabled_ && w.displayActive && !w.overflowHidden && w.content.location && WidgetNeedsForecast(w.kind, *w.content.location);
+    if (!needed) {
+        w.weather.reset();
+        return;
+    }
+    if (!w.weather)
+        w.weather = std::make_unique<WeatherSource>(host_, WM_WIDGET_WEATHER, OwnWeatherPath(w.content.id));
+    w.weather->SetLocation(WeatherPlace(*w.content.location));
+    w.weather->SetActive(true);
+    w.forecast = w.weather->Latest();
+}
+
+bool DesktopWidgets::SetOptions(const std::wstring& options)
+{
+    const std::wstring id = WidgetOptionText(options, L"id");
+    const auto it = std::ranges::find_if(widgets_, [&](const auto& w) { return !id.empty() && w->content.id == id; });
+    if (it == widgets_.end() || !ReadWidgetOptions(options, (*it)->content))
+        return false;
+    Widget& w = **it;
+    Save();
+    UpdateSources();
+    if (w.kind == WidgetKind::System) {
+        diskSampled_ = false; // another disk may show now
+        SampleSystem();
+    }
+    if (w.kind == WidgetKind::Photos)
+        LoadPhoto(w, true);
+    if (w.surface)
+        w.surface->Invalidate();
+    return true;
 }
 
 void DesktopWidgets::ReloadLanguage()
 {
     if (weather_)
         weather_->Refresh();
-    for (auto& w : widgets_)
+    for (auto& w : widgets_) {
+        if (w->weather)
+            w->weather->Refresh();
         if (w->surface)
             w->surface->Invalidate();
+    }
 }
 
 DesktopWidgets::~DesktopWidgets()
 {
     SetEnabled(false);
+    StopGpu();
     EndAnyEdit();
     DestroyEditHost();
     {
@@ -326,12 +377,6 @@ void DesktopWidgets::SetEnabled(bool on)
     }
 }
 
-void DesktopWidgets::ClearAddTarget()
-{
-    addTargetDisplay_.clear();
-    addTargetWindow_ = nullptr;
-}
-
 void DesktopWidgets::OnShellRestart()
 {
     PinSentinelBottom();
@@ -352,15 +397,6 @@ void DesktopWidgets::SetStatus(const SystemStatus& status)
     world_.status = status;
     if (batteryChanged)
         InvalidateKind(WidgetKind::Battery);
-}
-
-void DesktopWidgets::SetOnRight(bool onRight)
-{
-    if (onRight == onRight_)
-        return;
-    onRight_ = onRight;
-    if (enabled_)
-        RefitToGrid(true);
 }
 
 // ---- windows -----------------------------------------------------------------
@@ -413,7 +449,6 @@ void DesktopWidgets::Clear()
 {
     EndAnyEdit();
     DestroyEditHost();
-    ClearAddTarget();
     for (auto& w : widgets_) {
         DetachDropTarget(*w);
         if (w->surface)
@@ -478,7 +513,7 @@ void DesktopWidgets::Place(Widget& w, bool glide)
     }
     if (!w.surface)
         return;
-    RECT to = WidgetDisplayCellRect(*display, w.col, w.row, w.size, onRight_);
+    RECT to = WidgetDisplayCellRect(*display, w.col, w.row, w.size);
     if (!w.surface->Visible()) {
         w.surface->Show(to, false, POINT{(to.left + to.right) / 2, (to.top + to.bottom) / 2}, true);
         Restack();
@@ -576,19 +611,10 @@ void DesktopWidgets::Glide()
         KillTimer(host_, kGlideTimer);
 }
 
-bool DesktopWidgets::Add(WidgetKind kind, WidgetSize size, const std::wstring& displayId)
+bool DesktopWidgets::Add(WidgetKind kind, WidgetSize size, const std::wstring& displayId, const std::wstring& options)
 {
     EnsureDisplays();
-    std::wstring targetId = displayId;
-    if (targetId.empty() && !addTargetDisplay_.empty()) {
-        if ((!addTargetWindow_ || IsWindow(addTargetWindow_)) && IsDisplayActive(addTargetDisplay_)) {
-            if (!addTargetWindow_)
-                addTargetWindow_ = GetForegroundWindow();
-            targetId = addTargetDisplay_;
-        } else {
-            ClearAddTarget();
-        }
-    }
+    std::wstring targetId = displayId.empty() ? WidgetOptionText(options, L"display") : displayId;
     if (targetId.empty())
         targetId = desktopDisplayId_;
     const WidgetDisplay* target = FindActiveDisplay(targetId);
@@ -603,7 +629,10 @@ bool DesktopWidgets::Add(WidgetKind kind, WidgetSize size, const std::wstring& d
         Log(L"widgets: no room for another");
         return false;
     }
-    Create(kind, size, c, r, target->id);
+    Widget& added = Create(kind, size, c, r, target->id);
+    added.content.id = NewWidgetId();
+    ReadWidgetOptions(options, added.content);
+    diskSampled_ = false;
     if (std::ranges::find(seededDisplays_, target->id) == seededDisplays_.end())
         seededDisplays_.push_back(target->id);
     if (enabled_) {
@@ -631,6 +660,8 @@ void DesktopWidgets::RemoveNow(Widget& w)
     DetachDropTarget(*gone);
     if (gone->surface)
         gone->surface->Hide(false);
+    gone->weather.reset();
+    DeleteFileW(OwnWeatherPath(gone->content.id).c_str());
     UpdateSources();
     Save();
     Log(L"widgets: removed %s", NameOf(gone->kind));
@@ -799,7 +830,7 @@ void DesktopWidgets::OnDisplayChanged()
     updated.reserve(connected.size());
     for (const DisplayInfo& d : connected) {
         if (const WidgetDisplay* prev = FindDisplay(d.id))
-            updated.push_back({d.id, d.monitor, d.bounds, d.work, d.primary, prev->stageSide, prev->barEdge, 0.f, prev->menuBar});
+            updated.push_back(prev->WithGeometry(d));
     }
     if (!updated.empty())
         displays_ = std::move(updated);
@@ -897,13 +928,23 @@ LRESULT CALLBACK DesktopWidgets::HostProc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     case WM_WIDGET_PHOTO: self->OnPhotoReady(l); return 0;
     case WM_WIDGET_WEATHER:
-        self->world_.weather = self->weather_->Latest();
+        self->sharedWeather_ = self->weather_->Latest();
+        for (auto& wd : self->widgets_)
+            if (wd->weather)
+                wd->forecast = wd->weather->Latest();
         self->world_.city = self->ResolveWidgetCity();
         self->InvalidateKind(WidgetKind::Weather);
+        self->InvalidateKind(WidgetKind::WeatherCalendar);
         self->InvalidateKind(WidgetKind::Clock);
         self->InvalidateKind(WidgetKind::Digital);
         return 0;
     case WM_WIDGET_MEDIA: self->OnMedia(l); return 0;
+    case WM_WIDGET_GPU:
+        if (!self->menuGpu_) {
+            self->SetGpuPercent(int(w) - 1);
+            self->InvalidateKind(WidgetKind::System);
+        }
+        return 0;
     case WM_WIDGET_BEAT: self->InvalidateKind(WidgetKind::Music); return 0;
     case WM_WIDGET_SHELF:
         self->shelfItems_ = self->shelf_->Latest();
@@ -935,8 +976,6 @@ void DesktopWidgets::SampleNetworkWith(NetworkMonitor& bar)
 
 void DesktopWidgets::Tick()
 {
-    if (addTargetWindow_ && !IsWindow(addTargetWindow_))
-        ClearAddTarget();
     auto active = [](const auto& w) { return w->displayActive && !w->overflowHidden; };
     SYSTEMTIME t = ResolveWidgetClockTime();
     bool minute = t.wMinute != lastMinute_;
@@ -958,7 +997,7 @@ void DesktopWidgets::Tick()
         if (w->kind == WidgetKind::Clock || (minute && WidgetNeedsMinuteRefresh(w->kind)) || (sample && w->kind == WidgetKind::System) ||
             (sampleNetwork && w->kind == WidgetKind::Network) || (playing && w->kind == WidgetKind::Music))
             w->surface->Invalidate();
-        if (w->kind == WidgetKind::Photos && w->photoAt && now - w->photoAt > kPhotoMs)
+        if (w->kind == WidgetKind::Photos && w->photoAt && w->content.photoMinutes > 0 && now - w->photoAt > ULONGLONG(w->content.photoMinutes) * 60 * 1000)
             LoadPhoto(*w, true);
     }
 }
@@ -968,11 +1007,30 @@ void DesktopWidgets::UpdateSources()
     auto shows = [&](WidgetKind kind) {
         return enabled_ && std::ranges::any_of(widgets_, [&](const auto& w) { return w->displayActive && !w->overflowHidden && w->kind == kind; });
     };
-    // A clock in a custom city can need the forecast's UTC offset even without a weather widget.
-    const bool clockOffset = location_.manual && location_.timezone.empty() && (shows(WidgetKind::Clock) || shows(WidgetKind::Digital));
-    weather_->SetActive(shows(WidgetKind::Weather) || clockOffset);
+    weather_->SetActive(enabled_ && std::ranges::any_of(widgets_, [&](const auto& w) {
+                            return w->displayActive && !w->overflowHidden && !w->content.location && WidgetNeedsForecast(w->kind, location_);
+                        }));
     bluetooth_->SetActive(shows(WidgetKind::Bluetooth));
     network_->SetActive(shows(WidgetKind::Network));
+    for (auto& w : widgets_)
+        SyncOwnWeather(*w);
+    const bool gpu = enabled_ && !menuGpu_ && std::ranges::any_of(widgets_, [](const auto& w) {
+                         return w->kind == WidgetKind::System && w->displayActive && !w->overflowHidden &&
+                                std::ranges::find(w->content.metrics, L"gpu") != w->content.metrics.end();
+                     });
+    if (gpu && !gpuThread_.joinable()) {
+        gpuQuit_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        gpuThread_ = std::thread([host = host_, quit = gpuQuit_] {
+            SystemMonitor monitor;
+            monitor.Prime();
+            while (WaitForSingleObject(quit, 2000) == WAIT_TIMEOUT) {
+                const int encoded = monitor.Sample().gpuPercent + 1;
+                PostMessageW(host, WM_WIDGET_GPU, static_cast<WPARAM>(encoded), 0);
+            }
+        });
+    } else if (!gpu) {
+        StopGpu();
+    }
     if (shows(WidgetKind::Music) && !media_) {
         // The player's level, sampled as for the bar's entry: the bars move with it, and wake after a quiet.
         beat_ = std::make_shared<MusicFeed>();
@@ -997,6 +1055,24 @@ void DesktopWidgets::UpdateSources()
         if (w->displayActive && !w->overflowHidden && (w->kind == WidgetKind::DeskFiles || w->kind == WidgetKind::DeskApps))
             pins.insert(pins.end(), w->content.pins.begin(), w->content.pins.end());
     shelf_->SetPins(std::move(pins));
+}
+
+void DesktopWidgets::SetMenuGpu(bool active)
+{
+    if (menuGpu_ == active)
+        return;
+    menuGpu_ = active;
+    if (enabled_)
+        UpdateSources();
+}
+
+void DesktopWidgets::StopGpu()
+{
+    if (!gpuThread_.joinable())
+        return;
+    SetEvent(gpuQuit_);
+    gpuThread_.join();
+    CloseHandle(std::exchange(gpuQuit_, nullptr));
 }
 
 void DesktopWidgets::OnMedia(LPARAM lp)
@@ -1042,10 +1118,15 @@ void DesktopWidgets::SampleSystem()
         lastDiskSampleMs_ = now;
         wchar_t windows[MAX_PATH] = {};
         GetWindowsDirectoryW(windows, MAX_PATH);
-        ULARGE_INTEGER avail{}, total{}, free{};
-        if (GetDiskFreeSpaceExW(std::wstring(windows).substr(0, 3).c_str(), &avail, &total, &free) && total.QuadPart) {
-            world_.disk = 1.f - float(double(free.QuadPart) / double(total.QuadPart));
-            world_.diskFreeGb = double(avail.QuadPart) / kGb;
+        disks_ = {{L"", {}}};
+        for (const auto& w : widgets_)
+            if (w->kind == WidgetKind::System)
+                disks_[w->content.drive] = {};
+        for (auto& [drive, use] : disks_) {
+            ULARGE_INTEGER avail{}, total{}, free{};
+            const std::wstring root = drive.empty() ? std::wstring(windows).substr(0, 3) : drive + L"\\";
+            if (GetDiskFreeSpaceExW(root.c_str(), &avail, &total, &free) && total.QuadPart)
+                use = {1.f - float(double(free.QuadPart) / double(total.QuadPart)), double(avail.QuadPart) / kGb};
         }
     }
 }
@@ -1135,10 +1216,12 @@ void DesktopWidgets::Paint(Widget& w, Canvas& c)
     if (c.panel && material_ != WidgetMaterial::Color)
         c.Fill(bounds, 0, c.theme.panel);
     if (w.kind == WidgetKind::Clock || w.kind == WidgetKind::Digital)
-        world_.now = ResolveWidgetClockTime();
+        world_.now = ResolveWidgetClockTime(&w);
     else
         GetLocalTime(&world_.now);
-    world_.city = ResolveWidgetCity();
+    world_.city = ResolveWidgetCity(&w);
+    world_.weather = w.content.location ? w.forecast : sharedWeather_;
+    std::tie(world_.disk, world_.diskFreeGb) = disks_[w.content.drive];
     if (w.kind == WidgetKind::Reminders)
         w.content.scroll = std::clamp(w.content.scroll, 0.f, ReminderScrollMax(w.content, w.size));
     if (w.kind == WidgetKind::Music)

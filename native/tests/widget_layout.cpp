@@ -7,6 +7,45 @@
 
 using namespace atrium;
 
+TEST(WidgetLayoutTest, GeometryChangesKeepPerDisplayOptions)
+{
+    WidgetDisplay right{L"right"};
+    right.onRight = true;
+    right.menuBar = true;
+    right.stageSide = -1;
+    const RECT bounds{100, 0, 2020, 1080};
+    auto refreshed = right.WithGeometry({nullptr, right.id, bounds, bounds, false});
+    ASSERT_TRUE(refreshed.onRight && refreshed.menuBar);
+    EXPECT_EQ(refreshed.stageSide, -1);
+    refreshed.scale = 1.f;
+    const RECT first = WidgetDisplayCellRect(refreshed, 0, 0, WidgetSize::Small);
+    EXPECT_GT(first.left, 1600);
+    EXPECT_EQ(first.top, 48);
+}
+
+TEST(WidgetLayoutTest, OptionsSurviveRestartAndCopiedScreensAreIndependent)
+{
+    WidgetLayoutData data;
+    ASSERT_TRUE(ParseWidgetLayoutJson(LR"({"widgets":[
+      {"id":"12ab34cd","kind":"weathercalendar","size":"large","lunar":false,"place":{"mode":"manual","city":"Tokyo","timezone":"Tokyo Standard Time"}},
+      {"id":"76543210","kind":"system","size":"medium","drive":"D:","metrics":["gpu","gpu","other","memory"]}]})",
+                                      L"main", data));
+    WidgetLayoutData restored;
+    ASSERT_TRUE(ParseWidgetLayoutJson(SerializeWidgetLayoutJson(data), L"main", restored));
+    ASSERT_EQ(restored.widgets.size(), 2u);
+    const auto& calendar = restored.widgets[0];
+    EXPECT_EQ(calendar.kind, WidgetKind::WeatherCalendar);
+    EXPECT_FALSE(calendar.content.lunar);
+    EXPECT_EQ(calendar.content.id, L"12ab34cd");
+    const WidgetLocationConfig tokyo{.manual = true, .city = L"Tokyo", .timezone = L"Tokyo Standard Time"};
+    EXPECT_EQ(calendar.content.location, tokyo);
+    const auto copy = CopyWidgetContent(calendar.content);
+    EXPECT_TRUE(copy.id.empty());
+    EXPECT_EQ(copy.location, calendar.content.location);
+    EXPECT_EQ(restored.widgets[1].content.drive, L"D:");
+    EXPECT_EQ(restored.widgets[1].content.metrics, (std::vector<std::wstring>{L"gpu", L"memory"}));
+}
+
 TEST(WidgetLayoutTest, ReconnectMovesLayoutEvenWhenBothPathsWereSeeded)
 {
     WidgetLayoutData layout;
@@ -322,11 +361,11 @@ TEST(WidgetMultiDisplayTest, CrossDisplayDropTargetChoiceAndFullDisplayFallback)
     ASSERT_EQ(WidgetDisplayRows(right), 1);
     EXPECT_LT(WidgetDisplayCols(left), WidgetDisplayCols(MakeWidgetDisplay(L"disp-nostage", 0, 0, 1920, 1080, true, 0, BarEdge::Bottom, 1.f)));
 
-    const RECT dropAtRightCell0 = WidgetDisplayCellRect(right, 0, 0, WidgetSize::Small, false);
+    const RECT dropAtRightCell0 = WidgetDisplayCellRect(right, 0, 0, WidgetSize::Small);
     const POINT releaseRight0{(dropAtRightCell0.left + dropAtRightCell0.right) / 2, (dropAtRightCell0.top + dropAtRightCell0.bottom) / 2};
 
     // Free cell on disp-right: moves to (0, 0).
-    WidgetDropTarget moved = ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, false, {});
+    WidgetDropTarget moved = ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, {});
     EXPECT_EQ(moved.display, L"disp-right");
     EXPECT_EQ(moved.col, 0);
     EXPECT_EQ(moved.row, 0);
@@ -334,8 +373,7 @@ TEST(WidgetMultiDisplayTest, CrossDisplayDropTargetChoiceAndFullDisplayFallback)
 
     // Cell (0, 0) on disp-right is occupied: snaps to nearest free cell (1, 0).
     const std::vector<WidgetPlacement> oneOccupied{{L"disp-right", WidgetSize::Small, 0, 0}};
-    WidgetDropTarget shifted =
-        ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, false, oneOccupied);
+    WidgetDropTarget shifted = ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, oneOccupied);
     EXPECT_EQ(shifted.display, L"disp-right");
     EXPECT_EQ(shifted.col, 1);
     EXPECT_EQ(shifted.row, 0);
@@ -346,15 +384,14 @@ TEST(WidgetMultiDisplayTest, CrossDisplayDropTargetChoiceAndFullDisplayFallback)
         {L"disp-right", WidgetSize::Small, 0, 0},
         {L"disp-right", WidgetSize::Small, 1, 0},
     };
-    WidgetDropTarget reverted =
-        ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, false, allOccupied);
+    WidgetDropTarget reverted = ResolveWidgetDropTarget({left, right}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, allOccupied);
     EXPECT_EQ(reverted.display, L"disp-left");
     EXPECT_EQ(reverted.col, 1);
     EXPECT_EQ(reverted.row, 1);
     EXPECT_FALSE(reverted.changed);
 
     // Mode "desktop" (only disp-left active): releasing over disp-right stays on disp-left.
-    WidgetDropTarget desktopOnly = ResolveWidgetDropTarget({left}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, false, {});
+    WidgetDropTarget desktopOnly = ResolveWidgetDropTarget({left}, L"disp-left", 1, 1, WidgetSize::Small, dropAtRightCell0, releaseRight0, {});
     EXPECT_EQ(desktopOnly.display, L"disp-left");
 }
 
@@ -374,19 +411,19 @@ TEST(WidgetLayoutTest, MenuBarAndBarReserveKeepWidgetPositionsStableAcrossVisibi
     EXPECT_EQ(waVis.bottom, 1080 - 90);
     EXPECT_EQ(WidgetDisplayRows(visibleBars), WidgetDisplayRows(autoHideBars));
 
-    const RECT topVis = WidgetDisplayCellRect(visibleBars, 0, 0, WidgetSize::Small, false);
-    const RECT topAuto = WidgetDisplayCellRect(autoHideBars, 0, 0, WidgetSize::Small, false);
-    const RECT topNoMenu = WidgetDisplayCellRect(noMenuBar, 0, 0, WidgetSize::Small, false);
+    const RECT topVis = WidgetDisplayCellRect(visibleBars, 0, 0, WidgetSize::Small);
+    const RECT topAuto = WidgetDisplayCellRect(autoHideBars, 0, 0, WidgetSize::Small);
+    const RECT topNoMenu = WidgetDisplayCellRect(noMenuBar, 0, 0, WidgetSize::Small);
     EXPECT_TRUE(EqualRect(&topVis, &topAuto));
     EXPECT_EQ(topVis.top, 48);
     EXPECT_EQ(topNoMenu.top, 24);
 
     // 150% DPI on a negative-coordinate secondary display: top row sits at monitor.top + 72 px (48 DIP).
     const RECT secMon{-2560, 0, 0, 1600};
-    const WidgetDisplay secVis{L"s", nullptr, secMon, RECT{-2560, 36, 0, 1474}, false, 0, BarEdge::Bottom, 1.5f, true};
-    const WidgetDisplay secAuto{L"s", nullptr, secMon, secMon, false, 0, BarEdge::Bottom, 1.5f, true};
-    const RECT secTopVis = WidgetDisplayCellRect(secVis, 0, 0, WidgetSize::Small, true);
-    const RECT secTopAuto = WidgetDisplayCellRect(secAuto, 0, 0, WidgetSize::Small, true);
+    const WidgetDisplay secVis{L"s", nullptr, secMon, RECT{-2560, 36, 0, 1474}, false, 0, BarEdge::Bottom, 1.5f, true, true, true};
+    const WidgetDisplay secAuto{L"s", nullptr, secMon, secMon, false, 0, BarEdge::Bottom, 1.5f, true, true, true};
+    const RECT secTopVis = WidgetDisplayCellRect(secVis, 0, 0, WidgetSize::Small);
+    const RECT secTopAuto = WidgetDisplayCellRect(secAuto, 0, 0, WidgetSize::Small);
     EXPECT_TRUE(EqualRect(&secTopVis, &secTopAuto));
     EXPECT_EQ(secTopVis.top, 72);
 

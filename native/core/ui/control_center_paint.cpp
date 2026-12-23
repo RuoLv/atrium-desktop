@@ -122,6 +122,12 @@ void ControlCenter::PaintPage(Canvas& c, const Theme& t, Page page)
         PaintWeather(c, t, card);
     else if (page == Page::Network)
         PaintNetwork(c, t, card);
+    else if (page == Page::System)
+        PaintSystem(c, t, card);
+    else if (page == Page::Battery)
+        PaintBattery(c, t, card);
+    else if (page == Page::Studio)
+        PaintStudio(c, t, card);
     else
         PaintCast(c, t, card);
 }

@@ -739,6 +739,39 @@ TEST(TrayMatchTest, OverflowSupplementAndTitleRules)
     EXPECT_EQ(Title(L" \r\n Steam \r\n status"), L"Steam") << "tooltip first line";
 }
 
+TEST(TrayMatchTest, DockSkipsDeadOwnersAndButtonlessPackageRecords)
+{
+    const std::wstring exe = L"c:\\apps\\client.exe";
+    std::vector<atrium::TrayIcon> icons(1);
+    auto& icon = icons.front();
+    icon.exe = exe;
+    const auto selected = [&] { return atrium::tray_detail::SelectOpenExistingIcon(icons, exe, 0); };
+    HWND owner = CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    ASSERT_NE(owner, nullptr);
+    icon.recordId = L"uid:" + std::to_wstring(GetCurrentProcessId()) + L":" + std::to_wstring(reinterpret_cast<uintptr_t>(owner)) + L":3";
+    EXPECT_EQ(selected(), &icon);
+    icon.hostKey = L"hosted";
+    icon.hostWindow = owner;
+    icon.pid = GetCurrentProcessId();
+    EXPECT_EQ(selected(), &icon);
+    EXPECT_TRUE(DestroyWindow(owner));
+    EXPECT_EQ(selected(), nullptr);
+    icon.hostKey.clear();
+    icon.hostWindow = nullptr;
+    EXPECT_EQ(selected(), nullptr);
+
+    icon.recordId = L"guid:{7120A42D-CB02-4A51-B3B5-58E36E8B14E1}";
+    icon.fromRecord = true;
+    EXPECT_EQ(selected(), &icon);
+    icon.packageFamily = L"client_123";
+    EXPECT_EQ(selected(), nullptr);
+    icon.fromRecord = false;
+    EXPECT_EQ(selected(), &icon);
+    icon.fromRecord = true;
+    icon.hostKey = icon.recordId;
+    EXPECT_EQ(selected(), &icon);
+}
+
 TEST(TrayMatchTest, SelectOpenExistingIconStrictPid)
 {
     atrium::TrayIcon b;

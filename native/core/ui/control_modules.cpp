@@ -3,14 +3,15 @@
 // is), a tile (a round switch with its name and state, as macOS's tiles) or a wide tile across the row.
 // Stage Manager's goes to the core; the system's switches (shell/quick_toggles) are read when the
 // centre opens and flipped on the slow worker, shown flipped at once; the VPN module opens its own
-// page with the phonebook's connections (shell/vpn.h); the actions (a screenshot, a
-// recording, the calculator, Windows' Settings) close the centre and start.
+// page with the phonebook's connections (shell/vpn.h), studio effects theirs (control_studio.cpp); the
+// actions (a screenshot, a recording, live captions, the calculator, Windows' Settings) close the centre and start.
 #include "ui/control_center.h"
 #include "design_tokens.h"
 
 #include "localization.h"
 #include "log.h"
 #include "shell/quick_toggles.h"
+#include "shell/shell_launch.h"
 #include "shell/system_chrome.h"
 #include "ui/control_layout.h"
 
@@ -33,7 +34,7 @@ struct ModuleSpec {
     const wchar_t* id;
     Icon icon;
     const wchar_t* title;
-    const wchar_t* action = nullptr; // what it starts (a URI); none: a switch
+    const wchar_t* action = nullptr; // what it starts (a URI, or a program of Windows); none: a switch
     uint32_t tint = 0;               // its colour when on, as iOS's (airplane mode orange, Do Not Disturb indigo); 0: the accent
 };
 constexpr ModuleSpec kSpecs[] = {
@@ -45,8 +46,10 @@ constexpr ModuleSpec kSpecs[] = {
     {L"airplane", Icon::Plane, L"Airplane mode", nullptr, design::kColorOrange},
     {L"hideicons", Icon::EyeOff, L"Hide desktop icons"},
     {L"vpn", Icon::Vpn, L"VPN"}, // not a switch and not an action: its page with the connections
+    {L"studio", Icon::CameraSpark, L"Studio effects"}, // its page too
     {L"screenshot", Icon::Scissors, L"Screenshot", L"ms-screenclip:"},
     {L"record", Icon::Record, L"Screen recording", L"ms-screenclip://capture/video?user-agent=Atrium"},
+    {L"livecaptions", Icon::BadgeCc, L"Live captions", L"LiveCaptions.exe"},
     {L"calculator", Icon::Calculator, L"Calculator", L"calculator:"},
     {L"settings", Icon::Settings, L"Settings", L"ms-settings:"},
 };
@@ -97,6 +100,8 @@ const wchar_t* ActionNote(const std::wstring& id)
         return L"Snip part of the screen";
     if (id == L"record")
         return L"Record the screen";
+    if (id == L"livecaptions")
+        return L"Caption the sound playing";
     if (id == L"calculator")
         return L"Open Calculator";
     return L"Open Windows Settings";
@@ -275,8 +280,13 @@ void ControlCenter::ReadModules()
 {
     std::vector<std::wstring> ids;
     for (const ControlPlace& p : places_)
-        if (p.id != L"stage" && p.id != L"vpn" && !Spec(p.id)->action) // VPN's state comes with its list (ReadVpns)
+        if (p.id != L"stage" && p.id != L"vpn" && p.id != L"studio" && !Spec(p.id)->action) // read with their pages (ReadVpns, ReadStudio)
             ids.push_back(p.id);
+    ReadModules(std::move(ids));
+}
+
+void ControlCenter::ReadModules(std::vector<std::wstring> ids)
+{
     if (ids.empty())
         return;
     const bool dndLocal = dndOn_;
@@ -301,6 +311,13 @@ void ControlCenter::RunAction(const std::wstring& id)
         return;
     const bool capture = id == L"screenshot" || id == L"record";
     Close();
+    if (id == L"livecaptions") {
+        LaunchRequest req;
+        req.target = spec->action;
+        req.kind = LaunchTargetKind::Executable;
+        ShellLaunchAsync(std::move(req));
+        return;
+    }
     if (!capture) {
         OpenUri(spec->action);
         return;
@@ -344,6 +361,10 @@ void ControlCenter::FlipModule(const std::wstring& id)
     }
     if (id == L"vpn") { // the module opens its page, as the connections' tiles do
         ShowPage(Page::Vpn);
+        return;
+    }
+    if (id == L"studio") {
+        ShowPage(Page::Studio);
         return;
     }
     if (id == L"dnd") {

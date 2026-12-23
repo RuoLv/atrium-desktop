@@ -26,7 +26,6 @@ public sealed partial class StageInspector : UserControl
     {
         StageSwitch.IsOn = s.StageManager;
         (s.StageOnRight ? StageRight : StageLeft).IsChecked = true;
-        StageOuterEdgeSwitch.IsOn = s.StageOuterEdge;
         (s.StageAutoHide ? StageAutoHide : StageAlways).IsChecked = true;
         StageMinimizeSwitch.IsOn = s.StageMinimize;
         StageDragMergeSwitch.IsOn = s.StageDragMerge;
@@ -49,11 +48,8 @@ public sealed partial class StageInspector : UserControl
     private void OnStageSideChecked(object sender, RoutedEventArgs e)
     {
         if (sender is not RadioButton { Tag: string tag }) return;
-        Apply(s => s.StageOnRight = tag == "right", refreshPreview: true);
+        Apply(s => s.SetEveryStageSide(tag == "right"), refreshPreview: true);
     }
-
-    private void OnStageOuterEdgeToggled(object sender, RoutedEventArgs e) =>
-        Apply(s => s.StageOuterEdge = StageOuterEdgeSwitch.IsOn);
 
     private void OnStageModeChecked(object sender, RoutedEventArgs e)
     {

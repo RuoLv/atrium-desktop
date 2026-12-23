@@ -4,7 +4,7 @@ namespace Atrium.Settings;
 
 // Uses the same monitor-interface ID as the core, rather than a changeable screen number.
 internal sealed record DesktopDisplay(string Id, string Name, string Details, bool Primary,
-    int Left = 0, int Top = 0, int Width = 0, int Height = 0, int WorkWidth = 0, int WorkHeight = 0, double Scale = 1)
+    int Left = 0, int Top = 0, int Width = 0, int Height = 0, int WorkWidth = 0, int WorkHeight = 0, double Scale = 1, int Number = 0)
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left, Top, Right, Bottom; }
@@ -50,10 +50,11 @@ internal sealed record DesktopDisplay(string Id, string Name, string Details, bo
             double scale = GetDpiForMonitor(monitor, 0, out uint dpi, out _) == 0 ? dpi / 96.0 : 1;
             bool primary = (info.Flags & 1) != 0;
             int w = info.Bounds.Right - info.Bounds.Left, h = info.Bounds.Bottom - info.Bounds.Top;
-            string name = $"{info.Device.Replace(@"\\.\", "")} · {(found ? device.DeviceString : Loc.T("Display"))}";
+            int number = int.TryParse(info.Device.AsSpan(info.Device.LastIndexOf('Y') + 1), out int n) ? n : displays.Count + 1; // DISPLAY2
+            string name = found ? Loc.F("Display {0}", number) + " · " + device.DeviceString : Loc.F("Display {0}", number);
             displays.Add(new(id, name, primary ? Loc.F("{0} × {1} · {2:P0} scale · Primary display", w, h, scale)
                                                 : Loc.F("{0} × {1} · {2:P0} scale", w, h, scale), primary,
-                info.Bounds.Left, info.Bounds.Top, w, h, info.Work.Right - info.Work.Left, info.Work.Bottom - info.Work.Top, scale));
+                info.Bounds.Left, info.Bounds.Top, w, h, info.Work.Right - info.Work.Left, info.Work.Bottom - info.Work.Top, scale, number));
             return true;
         }, IntPtr.Zero);
         return [.. displays.OrderByDescending(d => d.Primary).ThenBy(d => d.Left).ThenBy(d => d.Top)];

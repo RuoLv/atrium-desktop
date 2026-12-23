@@ -80,12 +80,16 @@ Atrium 的每一个图标都来自同一套母版，按同一套规则画，一�
 | `zzz` | 睡眠 |
 | `power` | 电源 |
 | `lock` | 锁定、需要凭据（加密的 Wi‑Fi） |
-| `eye` / `eye-off` | 显示 / 隐藏内容（密码、桌面图标） |
+| `eye` / `eye-off` | 显示 / 隐藏内容（密码、桌面图标）；`eye` 也表示眼神接触 |
 | `settings` | 设置 |
 | `dots` | 更多 |
 | `grip-vertical` | 拖动排序的握把 |
 | `scissors` | 截图 |
 | `record` | 屏幕录制 |
+| `badge-cc` | 实时字幕 |
+| `camera-spark` | 工作室效果（摄像头的画面增强） |
+| `user-scan` | 自动取景 |
+| `background` | 背景效果 |
 | `sparkles` | 增强（需要开启的增强能力，例如增强搜索） |
 | `info-circle` | 说明、提示 |
 

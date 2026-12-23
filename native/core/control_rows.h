@@ -12,9 +12,9 @@
 
 namespace atrium {
 
-// The modules, in the settings app's order: the system's switches, VPN (its own page), then the actions.
-inline constexpr const wchar_t* kControlModules[] = {L"stage",     L"energysaver", L"darkmode",   L"hotspot", L"dnd",        L"airplane",
-                                                     L"hideicons", L"vpn",         L"screenshot", L"record",  L"calculator", L"settings"};
+// The modules, in the settings app's order: the system's switches, VPN and studio effects (their own pages), then the actions.
+inline constexpr const wchar_t* kControlModules[] = {L"stage", L"energysaver", L"darkmode",   L"hotspot", L"dnd",          L"airplane",   L"hideicons",
+                                                     L"vpn",   L"studio",      L"screenshot", L"record",  L"livecaptions", L"calculator", L"settings"};
 inline constexpr size_t kControlRowsMax = 8;
 
 enum class ModuleForm { Circle, Tile, Wide };

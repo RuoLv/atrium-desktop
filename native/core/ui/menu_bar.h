@@ -47,6 +47,7 @@
 namespace atrium {
 
 class IconPack;
+class GpuEngines;
 struct TrayIcon;
 
 struct MenuBarNetSpeed {
@@ -466,6 +467,7 @@ public:
     bool BtPresent() const { return btPresent_; }
     bool BtOn() const { return btOn_; }
     const MenuBarNetSpeed& CurrentNetSpeed() const { return netSpeed_; }
+    std::shared_ptr<const GpuEngines> Engines() const { return engines_; }
     bool SamplesNetwork() const { return on_ && net_.Active(); }
     NetworkSnapshot CurrentNetwork() const { return net_.Snapshot(); }
     const MenuBarSysMon& CurrentSysMon() const { return sysMon_; }
@@ -484,7 +486,8 @@ public:
     void CancelAppDrop();
 
     // The control centre, or its Wi-Fi, Bluetooth, weather or network page alone.
-    std::function<void(RECT anchor, RECT bar)> onControl, onWifi, onBluetooth, onWeather, onNetSpeed, onSysMon, onClock, onTray, onNowPlaying, onQuota;
+    std::function<void(RECT anchor, RECT bar)> onControl, onWifi, onBluetooth, onWeather, onNetSpeed, onBattery, onClock, onTray, onNowPlaying, onQuota;
+    std::function<void(RECT anchor, RECT bar, int metric)> onSysMon; // 0 CPU, 1 GPU, 2 RAM: the one pressed
     std::function<void()> onIme, onAtrium, onSettings, onFiles, onSpotlight;
     // The weather the entry shows, and when it changes (the weather page follows it).
     const Weather& CurrentWeather() const { return weather_; }
@@ -493,8 +496,7 @@ public:
     std::function<void(const MenuBarNetSpeed& speed)> onNetSpeedChanged;
     std::function<void(NetworkMonitor&)> sampleNetwork;
     std::function<void()> onNetSampled;
-    std::function<void(const MenuBarSysMon& usage)> onSysMonChanged;
-    std::function<void(const MenuBarSysMon& usage)> onSysMonSampled;
+    std::function<void(const MenuBarSysMon& usage)> onSysMonChanged, onSysMonSampled; // a new value; each second's
     std::function<void(const QuotaReading& quota)> onQuotaChanged;
     std::function<void(const PinnedApp& app)> onApp; // a kept app: to its window, or started
     std::function<bool(size_t from, size_t to)> onAppReorder; // final pin index; saves and synchronously applies the new order
@@ -604,6 +606,7 @@ private:
     void LoadAppIcons(); // the kept apps' icons, read on the thread pool
     void PruneSlotBitmaps();
     int ItemAt(POINT px) const;
+    int MetricAt(const Item& it, float x) const;
     bool SyncAppSlots();
     void BeginAppDropPreview(std::optional<size_t> sourceSlot);
     std::optional<MenuBarDropTarget> TrackAppDropAt(POINT screen, bool external);
@@ -635,6 +638,7 @@ private:
     void HideHoverTip();
     void UpdateHoverTip();
     std::wstring HoverTipTextFor(size_t itemIndex) const;
+    void PressApp(size_t slot, RECT anchor);
     void Press(int index);
     std::wstring Clock() const;
     float TextWidth(const std::wstring& s, bool bold) const; // DIP
@@ -667,6 +671,7 @@ private:
     size_t titleCount_ = 0;
     InkFade titleInk_{.durationMs = kStatusInkFadeMs}, statusInk_{.durationMs = kStatusInkFadeMs};
     int pressed_ = -1; // the entry held down
+    float pressX_ = 0; // DIP: where it was let go
     int hover_ = -1;   // the entry under the pointer (a grey plate answers it)
     kit::States states_; // the plates' eased hover and press, by entry key
     bool tracking_ = false;
@@ -699,6 +704,7 @@ private:
     // Optional telemetry: polled only while enabled on the owning menu bar.
     NetworkMonitor net_;
     MenuBarNetSpeed netSpeed_;
+    std::shared_ptr<const GpuEngines> engines_;
     std::thread sysmonThread_;
     HANDLE sysmonQuit_ = nullptr;
     MenuBarSysMon sysMon_;

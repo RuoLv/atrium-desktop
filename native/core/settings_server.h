@@ -39,11 +39,14 @@ public:
     bool Modify(const std::function<void(Settings&)>& change);
     // The apps Launchpad chose for a pick-apps request (`reply`: the pick-result answer). UI thread.
     void FinishPick(uint64_t id, std::string reply);
+    // The options sent with the widget message being handled (JSON; empty: none). UI thread.
+    std::wstring TakeWidgetOptions();
 
 private:
     void Run();
     void Serve(HANDLE pipe);
     std::string Handle(const std::string& request);
+    std::optional<std::string> HandleWidget(const std::wstring& op, const winrt::Windows::Data::Json::JsonObject& o);
     std::optional<std::string> HandlePick(const std::wstring& op, const winrt::Windows::Data::Json::JsonObject& o);
     void SetCurrent(const Settings& s);
     bool Save(const Settings& s, std::wstring* warning = nullptr, std::wstring* error = nullptr) const;
@@ -65,6 +68,8 @@ private:
     std::mutex pickLock_;
     uint64_t pickSeq_ = 0;
     std::map<uint64_t, std::optional<std::string>> picks_;
+    std::mutex widgetLock_;
+    std::wstring widgetOptions_;
     std::thread thread_;
 };
 

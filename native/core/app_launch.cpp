@@ -113,7 +113,7 @@ bool QuitOtherInstance(HWND other, DWORD timeoutMs, const std::wstring& expected
     return exited;
 }
 
-void OpenSettingsImpl(const wchar_t* page, bool showErrorUi)
+void OpenSettingsImpl(const wchar_t* page, bool showErrorUi, const std::wstring& widget = {}, bool addFrom = false)
 {
     const std::wstring dir = ExeDir();
     std::vector<std::wstring> candidates = {dir + L"\\Settings\\Atrium.Settings.exe", dir + L"\\Atrium.Settings.exe"};
@@ -124,7 +124,9 @@ void OpenSettingsImpl(const wchar_t* page, bool showErrorUi)
             break;
         up.resize(pos);
     }
-    const std::wstring args = FormatSettingsLaunchArgs(page, DataDirectoryArgs());
+    std::wstring args = FormatSettingsLaunchArgs(page, DataDirectoryArgs());
+    if (!widget.empty())
+        args += (addFrom ? L" --add-from " : L" --widget ") + widget;
     for (const std::wstring& exe : candidates) {
         if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES)
             continue;
@@ -159,7 +161,7 @@ void OpenSettingsImpl(const wchar_t* page, bool showErrorUi)
 std::wstring ExeDir() { return ParentDirectoryPath(ModulePath()); }
 
 // page: the settings app opens on it ("widgets"); an open window just comes to the front.
-void OpenSettings(const wchar_t* page) { OpenSettingsImpl(page, true); }
+void OpenSettings(const wchar_t* page, const std::wstring& widget, bool addFrom) { OpenSettingsImpl(page, true, widget, addFrom); }
 
 void OpenSettingsQuiet(const wchar_t* page) { OpenSettingsImpl(page, false); }
 

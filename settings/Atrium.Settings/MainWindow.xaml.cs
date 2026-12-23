@@ -152,7 +152,12 @@ public sealed partial class MainWindow : Window, IDisposable
         VisibilityChanged += OnWindowVisibilityChanged;
         _updateMessage = (handle, message, wparam, lparam, id, data) =>
         {
-            if (message == App.OpenPageMessage) { if (wparam.ToUInt64() < (ulong)_mains.Length) SelectPage((int)wparam.ToUInt64()); return IntPtr.Zero; }
+            if (message == App.OpenPageMessage)
+            {
+                if (wparam.ToUInt64() < (ulong)_mains.Length) SelectPage((int)wparam.ToUInt64());
+                if (lparam != 0) SelectWidget(lparam);
+                return IntPtr.Zero;
+            }
             if (message == App.CloseForUninstallMessage) { _client.Dispose(); Close(); return IntPtr.Zero; }
             if (message == App.QuitFromMenuMessage)
             {
@@ -204,7 +209,7 @@ public sealed partial class MainWindow : Window, IDisposable
         ];
         _sides =
         [
-            SideMaterial, SideShape, SideDock, SideNotify, SideWidgets, SideStage, null, null, null, null,
+            SideMaterial, SideShape, SideDock, SideNotify, SideWidgets, SideStage, SideDisplays, null, null, null,
             SideStart, SideTray, SideStatus, SideClock, SideIme, ExtrasSide(NowPlayingPage), ExtrasSide(StacksPage), ExtrasSide(LaunchpadPage), SideMenuBar,
             ExtrasSide(SpotlightPage), ExtrasSide(SidebarPage), IconPacksSide(),
         ];
@@ -223,6 +228,7 @@ public sealed partial class MainWindow : Window, IDisposable
             if (_page == 4) RefreshGallery();
             if (_page == 3) ShowNotifyPreview(false);
             if (_page == 5) ShowStagePreview(false);
+            ShowDisplay();
             if (_page >= 10) ShowModulePreview(_page);
             if (MaterialScenePage >= 0) ShowModulePreview(MaterialScenePage);
         };
@@ -232,6 +238,7 @@ public sealed partial class MainWindow : Window, IDisposable
         ShowStatus(false);
         // `--page widgets` (the widgets' menu): open on that page.
         int page = startPage >= 0 ? startPage : App.PageFromArgs(Environment.GetCommandLineArgs()) ?? 0;
+        SelectWidget(WidgetTarget.FromArgs(Environment.GetCommandLineArgs()));
         SelectPage(page);
         // Publish the handle only once the page message handler and navigation are ready.
         SetProp(hwnd, App.WindowProp, 1);
@@ -259,8 +266,8 @@ public sealed partial class MainWindow : Window, IDisposable
                 Changed();
             },
             () => { Changed(); if (WidgetMapShown) ShowWidgetMap(); if (_page == 4) RefreshGallery(); },
-            () => { Changed(); if (WidgetMapShown) ShowWidgetMap(); if (_page == 4) RefreshGallery(); },
             Changed);
+        SharedLocation.Bind(() => CurrentSettings, () => { Changed(); ShowWidgetMap(); RefreshGallery(); });
     }
 
     // A language switch builds the new settings window while this one is
@@ -479,7 +486,7 @@ public sealed partial class MainWindow : Window, IDisposable
         DesktopIconsAvoidSwitch.IsOn = CurrentSettings.DesktopIconsAvoid;
         VisibleOptions.Visibility = CurrentSettings.AutoHide == "never" ? Visibility.Visible : Visibility.Collapsed;
         (CurrentSettings.BarEdge switch { "top" => EdgeTop, "left" => EdgeLeft, "right" => EdgeRight, _ => EdgeBottom }).IsChecked = true;
-        LoadDisplayControls();
+        RefreshDisplays();
         (CurrentSettings.TextColor switch { "light" => TextLight, "dark" => TextDark, _ => TextAuto }).IsChecked = true;
         UpdateGallery();
         RebuildPins();
@@ -647,8 +654,8 @@ public sealed partial class MainWindow : Window, IDisposable
     private void UpdateWidthSliderRange()
     {
         if (_widthTile is null) return;
-        double maxWidth = DesktopDisplay.ComputeDisplayWidthLimit(
-            _displays, CurrentSettings.DockDisplayMode, CurrentSettings.DockDisplay, CurrentSettings.BarEdge);
+        var shown = CurrentSettings.BarFollowsPointer ? [] : _displays.Where(d => CurrentSettings.ConnectedView(d, _displays).Taskbar).ToList();
+        double maxWidth = DesktopDisplay.ComputeDisplayWidthLimit(shown.Count > 0 ? shown : _displays, "all", "", CurrentSettings.BarEdge);
         bool was = _loading;
         _loading = true;
         _widthTile.SetRange(300, maxWidth);
@@ -688,7 +695,7 @@ public sealed partial class MainWindow : Window, IDisposable
     private void OnBarEdgeChecked(object s, RoutedEventArgs e)
     {
         if (_loading || s is not RadioButton { Tag: string t }) return;
-        CurrentSettings.BarEdge = t;
+        CurrentSettings.SetEveryBarEdge(t);
         UpdateWidthSliderRange();
         Changed();
     }

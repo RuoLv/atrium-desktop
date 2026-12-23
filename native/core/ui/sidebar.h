@@ -39,7 +39,8 @@ public:
 
     struct Options {
         bool enabled = false;
-        bool onLeft = false;
+        // The edge it comes out at on a display (left or not); none: not on that one.
+        std::function<std::optional<bool>(HMONITOR)> onLeftAt = [](HMONITOR) { return std::optional(false); };
         bool remoteVisible = false;
         std::array<bool, sidebar::kSectionCount> sections{true, true, true};
         bool atriumClipboard = false; // recorded by Atrium instead of Windows' clipboard history

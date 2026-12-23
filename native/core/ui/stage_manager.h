@@ -9,7 +9,7 @@
 // Waiting windows are minimized without activation: Windows' own state, so nothing is lost if
 // Atrium goes away. A minimized window has no picture, so one is taken just before
 // (ui/window_snapshot.h). The window then goes at once (its own minimize animation turned off) and
-// its picture flies from where it was into its place in the strip; picked there, the picture flies
+// its picture flies into the strip unless another window has already taken focus. Picked there, it flies
 // back and the window comes up under it as it lands. Which windows Atrium put away is kept in %LOCALAPPDATA%\Atrium\stage.json,
 // so that a restart picks them up again; turning Stage Manager off or quitting Atrium brings them
 // all back.
@@ -135,6 +135,7 @@ private:
         bool down = true; // minimized (it waits for its picture first)
         RECT frame{};     // where it was on the screen, px (it comes back there)
         bool arranged = false;
+        bool animate = true; // keep the switch origin until the asynchronous picture arrives
     };
     struct Picture {
         std::shared_ptr<const WindowPicture> picture;
@@ -223,9 +224,9 @@ private:
     void OnStripDragOver(POINT screenPt);
     void OnStripDragLeave();
     void SyncSpringHoverAfterRebuild();
-    void ParkReplacedWindows(const Set& keys, Set& left, Set& others);
+    void ParkReplacedWindows(const Set& keys, Set& left, Set& others, bool animate);
     void RemoveKeysFromRecent(const Set& keys);
-    void Park(HWND window, const std::wstring& key);
+    void Park(HWND window, const std::wstring& key, bool animate);
     void Unpark(const Set& keys, HWND front, bool activate, const std::unordered_map<HWND, Pose>* fly = nullptr, bool moveBeside = true);
     void Pick(const Set& keys, bool add, HWND front = nullptr);
     void PictureTaken();       // WM_STAGE_PICTURE

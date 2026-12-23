@@ -6,6 +6,7 @@
 #include "clock.h"
 #include "crash_dump.h"
 #include "desktop_helpers.h"
+#include "ui/display_setup.h"
 #include "shell/games.h"
 #include "stage_excluded.h"
 #include "extras_host.h"
@@ -55,6 +56,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <map>
 #include <unordered_set>
 
 namespace atrium {
@@ -151,6 +153,14 @@ void MakeExtras(HINSTANCE instance)
 {
     g_app.extras = std::make_unique<ExtrasHost>(instance, *g_app.catalog, [](const std::function<void(Bar&)>& each) { ForBars(each); });
     g_app.extras->onPanelsChanged = [] { g_app.notes->PanelsChanged(); };
+    g_app.extras->sidebarOnLeft = [](HMONITOR monitor) -> std::optional<bool> {
+        const auto& displays = CachedDisplays();
+        const auto it = std::ranges::find(displays, monitor, &DisplayInfo::monitor);
+        if (it == displays.end())
+            return std::nullopt;
+        const DisplayView view = ConnectedView(g_app.displaySettings, *it, displays);
+        return view.sidebar ? std::optional(view.sidebarOnLeft) : std::nullopt;
+    };
     g_app.extras->clearOfBars = [](HMONITOR monitor, RECT area) {
         // The taskbars float over the work area and a menu bar need not reserve it: each bar on the display is kept clear of.
         const auto clear = [&](RECT r, BarEdge edge) {
@@ -173,11 +183,7 @@ void MakeExtras(HINSTANCE instance)
         });
         return area;
     };
-    g_app.extras->onOpenSettings = [](const wchar_t* page) {
-        if (g_app.widgets)
-            g_app.widgets->ClearAddTarget();
-        OpenSettings(page);
-    };
+    g_app.extras->onOpenSettings = [](const wchar_t* page) { OpenSettings(page); };
     g_app.extras->SetAppMenu(ShowCatalogMenu, g_app.menu.get());
 }
 
@@ -186,7 +192,7 @@ void BindNoteAndWidgetCallbacks()
     g_app.widgets->onStatusRequest = UpdateStatus;
     g_app.widgets->menuSamplesNetwork = [] { return g_app.menuBar && g_app.menuBar->SamplesNetwork(); };
     g_app.widgets->menu = g_app.menu.get();
-    g_app.widgets->onAddWidgets = [] { OpenSettings(L"widgets"); };
+    g_app.widgets->onWidgetSettings = [](const std::wstring& id, bool addFrom) { OpenSettings(L"widgets", id, addFrom); };
     g_app.widgets->onPickApps = [](const std::vector<std::wstring>& chosen, std::function<void(const std::vector<CatalogApp>&)> done) {
         if (g_app.extras)
             g_app.extras->PickApps(Tr(L"Add apps to the box"), chosen, [done = std::move(done)](const std::optional<std::vector<CatalogApp>>& picked) {
@@ -205,6 +211,20 @@ void BindNoteAndWidgetCallbacks()
     g_app.notes->onActivate = [](const Notice& n) { return RunNoticeAction(NoticeEnv(), n); };
     g_app.notes->resolveIcon = [](const Notice& n) { return ResolveNoticeIcon(NoticeEnv(), n); };
     g_app.notes->quietIsOurs = g_app.control->quietIsOurs = [] { return g_app.chrome && g_app.chrome->QuietIsOurs(); };
+    g_app.control->appWindows = [] {
+        std::map<DWORD, std::wstring> windows;
+        for (const TaskItem& t : g_app.tasks->Snapshot()) {
+            if (t.windows.empty())
+                continue;
+            DWORD pid = t.pid;
+            if (!pid)
+                GetWindowThreadProcessId(t.windows.front(), &pid);
+            if (pid)
+                windows.try_emplace(pid, t.key);
+        }
+        return windows;
+    };
+    g_app.control->showApp = [](const std::wstring& key) { g_app.tasks->Show(key); };
     g_app.control->onDnd = [](bool on) { g_app.notes->SetDoNotDisturb(on), ForBars([on](Bar& bar) { bar.SetDoNotDisturb(on); }); };
     g_app.notes->held = BarPopupOpen;
 }
@@ -481,11 +501,7 @@ AppMenuEnv MenuEnv()
         g_app.server.get(),
         g_app.stage.get(),
         []() -> Bar& { return ActiveBar(); },
-        [](const wchar_t* page) {
-            if (g_app.widgets)
-                g_app.widgets->ClearAddTarget();
-            OpenSettings(page);
-        },
+        [](const wchar_t* page) { OpenSettings(page); },
         [] { return g_app.userSettings.bar; },
         [] { return g_app.userSettings.widgets; },
         [] { return g_app.userSettings.stageManager; },
@@ -500,15 +516,8 @@ AppMenuEnv MenuEnv()
 NoticeActionEnv NoticeEnv()
 {
     return {
-        g_app.tray.get(),
-        g_app.tasks.get(),
-        g_app.wechat.get(),
-        [](const wchar_t* page) {
-            if (g_app.widgets)
-                g_app.widgets->ClearAddTarget();
-            OpenSettings(page);
-        },
-        g_app.iconPack,
+        g_app.tray.get(), g_app.tasks.get(), g_app.wechat.get(), [](const wchar_t* page) {
+            OpenSettings(page); }, g_app.iconPack,
     };
 }
 

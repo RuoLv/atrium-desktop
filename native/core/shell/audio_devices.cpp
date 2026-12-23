@@ -3,8 +3,7 @@
 #include "localization.h"
 
 #include "log.h"
-#include "shell/icon_pack.h"
-#include "shell/shell_icon.h"
+#include "shell/program_info.h"
 #include "win32_path.h"
 
 #include <windows.h>
@@ -78,32 +77,6 @@ std::wstring ProcessPath(DWORD pid)
         CloseHandle(p);
     }
     return path;
-}
-
-// The program's own name (its file description), else the file's name.
-std::wstring ProgramName(const std::wstring& path)
-{
-    DWORD handle = 0, size = GetFileVersionInfoSizeW(path.c_str(), &handle);
-    if (size) {
-        std::vector<BYTE> data(size);
-        struct Lang {
-            WORD language, codepage;
-        }* langs = nullptr;
-        UINT bytes = 0;
-        if (GetFileVersionInfoW(path.c_str(), 0, size, data.data()) &&
-            VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&langs), &bytes) && bytes >= sizeof(Lang)) {
-            wchar_t key[64];
-            swprintf_s(key, L"\\StringFileInfo\\%04x%04x\\FileDescription", langs[0].language, langs[0].codepage);
-            wchar_t* text = nullptr;
-            UINT len = 0;
-            if (VerQueryValueW(data.data(), key, reinterpret_cast<void**>(&text), &len) && text && len > 1 && text[0])
-                return text;
-        }
-    }
-    size_t slash = path.find_last_of(L"\\/");
-    std::wstring file = slash == std::wstring::npos ? path : path.substr(slash + 1);
-    size_t dot = file.rfind(L'.');
-    return dot == std::wstring::npos ? file : file.substr(0, dot);
 }
 
 // Calls `f` with every live session on the default playback device.
@@ -304,21 +277,7 @@ std::vector<AudioApp> ListAudioApps(int iconPx, const std::shared_ptr<IconPack>&
         for (AudioApp& a : list) {
             if (a.path.empty())
                 continue;
-            // The pack's picture first; an app it does not know keeps the Windows icon. The key is
-            // the program's folded path (or "#system"/"#pid:N"); an AUMID key is matched as one.
-            if (pack) {
-                IconPackIdentity identity;
-                identity.exePath = a.path;
-                identity.path = a.path;
-                identity.name = a.name;
-                if (!a.key.empty() && a.key[0] != L'#' && a.key.find_first_of(L"\\/") == std::wstring::npos && (a.key.size() <= 2 || a.key[1] != L':'))
-                    identity.aumid = a.key;
-                const std::wstring file = pack->FileFor(identity);
-                if (!file.empty())
-                    a.icon = pack->Image(file, iconPx);
-            }
-            if (a.icon.Empty())
-                LoadShellImage(a.path, iconPx, a.icon);
+            a.icon = ProgramIcon(a.key, a.path, a.name, iconPx, pack);
         }
     return list;
 }

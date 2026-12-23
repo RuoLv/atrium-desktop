@@ -1,15 +1,14 @@
 #include "shell/system_monitor.h"
 
+#include "shell/gpu_engines.h"
+
 #include <windows.h>
-#include <pdh.h>
-#include <pdhmsg.h>
 
 #include <algorithm>
 #include <cmath>
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <vector>
 
 namespace atrium {
 
@@ -17,114 +16,35 @@ namespace {
 
 uint64_t FileTimeU64(FILETIME f) { return (uint64_t(f.dwHighDateTime) << 32) | f.dwLowDateTime; }
 
-// Each "\GPU Engine(*)\Utilization Percentage" instance looks like:
-// "pid_1234_luid_0x00000000_0x00012345_phys_0_eng_0_engtype_3D".
-// Task Manager sums across PIDs per (adapter LUID, engine type) and reports the busiest engine.
-std::wstring EngineBucketKey(std::wstring_view instance)
-{
-    const size_t luidPos = instance.find(L"luid_");
-    const size_t engPos = instance.find(L"engtype_");
-    if (luidPos == std::wstring_view::npos || engPos == std::wstring_view::npos)
-        return {};
-    const size_t physPos = instance.find(L"_phys_", luidPos);
-    const std::wstring_view luid = physPos != std::wstring_view::npos ? instance.substr(luidPos, physPos - luidPos) : instance.substr(luidPos);
-    const std::wstring_view eng = instance.substr(engPos);
-    std::wstring key;
-    key.reserve(luid.size() + 1 + eng.size());
-    key.append(luid);
-    key.push_back(L'|');
-    key.append(eng);
-    return key;
-}
-
 } // namespace
 
 struct SystemMonitor::Impl {
-    PDH_HQUERY query = nullptr;
-    PDH_HCOUNTER gpuCounter = nullptr;
-    std::vector<BYTE> buffer;
-    bool gpuReady = false;
-    bool gpuCollected = false;
+    std::shared_ptr<GpuEngines> gpu = std::make_shared<GpuEngines>();
 
-    void OpenGpu()
-    {
-        if (query)
-            return;
-        if (PdhOpenQueryW(nullptr, 0, &query) != ERROR_SUCCESS) {
-            query = nullptr;
-            return;
-        }
-        if (PdhAddEnglishCounterW(query, L"\\GPU Engine(*)\\Utilization Percentage", 0, &gpuCounter) != ERROR_SUCCESS) {
-            CloseGpu();
-            return;
-        }
-        gpuReady = true;
-        gpuCollected = PdhCollectQueryData(query) == ERROR_SUCCESS;
-    }
-
-    void CloseGpu()
-    {
-        if (query) {
-            PdhCloseQuery(query);
-            query = nullptr;
-            gpuCounter = nullptr;
-        }
-        gpuReady = false;
-        gpuCollected = false;
-    }
-
+    // As Task Manager: the busiest engine of any adapter.
     int SampleGpu()
     {
-        if (!gpuReady)
-            return -1;
-        if (PdhCollectQueryData(query) != ERROR_SUCCESS) {
-            CloseGpu();
-            return -1;
-        }
-        if (!gpuCollected) {
-            gpuCollected = true;
+        std::unordered_map<std::wstring, double> engines;
+        const GpuEngines::Result read = gpu->Read([&](std::wstring_view instance, double percent) {
+            if (const std::wstring key = GpuEngines::Key(instance); !key.empty())
+                engines[key] += percent;
+        });
+        if (read == GpuEngines::Result::First)
             return 0;
-        }
-        DWORD bytes = 0, count = 0;
-        PDH_STATUS st = PdhGetFormattedCounterArrayW(gpuCounter, PDH_FMT_DOUBLE, &bytes, &count, nullptr);
-        if (st == static_cast<PDH_STATUS>(PDH_MORE_DATA) && bytes > 0) {
-            if (buffer.size() < bytes)
-                buffer.resize(bytes);
-            st = PdhGetFormattedCounterArrayW(gpuCounter, PDH_FMT_DOUBLE, &bytes, &count, reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data()));
-        }
-        if (st != ERROR_SUCCESS || count == 0)
+        if (read == GpuEngines::Result::Unavailable || engines.empty())
             return -1;
-        const auto* items = reinterpret_cast<const PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
-        std::unordered_map<std::wstring, double> buckets;
-        buckets.reserve(16);
-        bool anyEngine = false;
-        for (DWORD i = 0; i < count; ++i) {
-            if (!items[i].szName)
-                continue;
-            const std::wstring key = EngineBucketKey(items[i].szName);
-            if (key.empty())
-                continue;
-            anyEngine = true;
-            if (items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA)
-                buckets[key] += std::max(0.0, items[i].FmtValue.doubleValue);
-        }
-        if (!anyEngine)
-            return -1;
-        double peak = 0.0;
-        for (const auto& [_, util] : buckets)
-            peak = std::max(peak, util);
+        double peak = 0;
+        for (const auto& [_, percent] : engines)
+            peak = std::max(peak, percent);
         return std::clamp(int(std::lround(peak)), 0, 100);
     }
-
-    Impl() = default;
-    Impl(const Impl&) = delete;
-    Impl& operator=(const Impl&) = delete;
-    ~Impl() { CloseGpu(); }
 };
 
 SystemMonitor::SystemMonitor() : impl_(std::make_unique<Impl>()) {}
 
 SystemMonitor::~SystemMonitor() = default;
+
+std::shared_ptr<const GpuEngines> SystemMonitor::Engines() const { return impl_->gpu; }
 
 void SystemMonitor::Prime()
 {
@@ -134,7 +54,7 @@ void SystemMonitor::Prime()
         cpuTotal_ = FileTimeU64(kernel) + FileTimeU64(user);
     }
     if (impl_)
-        impl_->OpenGpu();
+        impl_->gpu->Open();
 }
 
 SystemUsage SystemMonitor::Sample()

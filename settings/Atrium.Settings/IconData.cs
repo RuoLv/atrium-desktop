@@ -7,6 +7,8 @@ public enum Icon
     AccessPoint,
     AppWindow,
     ArrowLeft,
+    Background,
+    BadgeCc,
     Ballpen,
     BellOff,
     Bell,
@@ -15,6 +17,7 @@ public enum Icon
     BorderRadius,
     Calculator,
     Calendar,
+    CameraSpark,
     Camera,
     Check,
     ChevronDown,
@@ -83,6 +86,7 @@ public enum Icon
     Trash,
     Typography,
     Usb,
+    UserScan,
     User,
     Video,
     Volume1,
@@ -121,6 +125,20 @@ internal static class IconData
                 0, 5, 12, 1, 19, 12, 0, 5, 12, 1, 11, 18, 0, 5, 12, 1, 11, 6,
             ],
             false, [5, 6, 19, 18]),
+        (
+            [
+                0, 4, 8, 1, 8, 4, 0, 14, 4, 1, 4, 14, 0, 4, 20, 1, 20, 4, 0, 20, 10, 1, 10, 20, 0, 20, 16, 1, 16, 20,
+            ],
+            false, [4, 4, 20, 20]),
+        (
+            [
+                0, 3, 7, 2, 3, 5.895f, 3.895f, 5, 5, 5, 1, 19, 5, 2, 20.105f, 5, 21, 5.895f, 21, 7, 1, 21, 17, 2, 21, 18.105f, 20.105f, 19, 19, 19,
+                1, 5, 19, 2, 3.895f, 19, 3, 18.105f, 3, 17, 1, 3, 7, 0, 10, 10.5f, 2, 10, 9.672f, 9.328f, 9, 8.5f, 9,
+                2, 7.672f, 9, 7, 9.672f, 7, 10.5f, 1, 7, 13.5f, 2, 7, 14.328f, 7.672f, 15, 8.5f, 15, 2, 9.328f, 15, 10, 14.328f, 10, 13.5f,
+                0, 17, 10.5f, 2, 17, 9.672f, 16.328f, 9, 15.5f, 9, 2, 14.672f, 9, 14, 9.672f, 14, 10.5f, 1, 14, 13.5f,
+                2, 14, 14.328f, 14.672f, 15, 15.5f, 15, 2, 16.328f, 15, 17, 14.328f, 17, 13.5f,
+            ],
+            false, [3, 5, 21, 19]),
         (
             [
                 0, 14, 6, 1, 21, 13, 1, 17, 17, 0, 5.828f, 18.172f, 2, 6.358f, 18.703f, 7.078f, 19.001f, 7.828f, 19.001f,
@@ -175,6 +193,16 @@ internal static class IconData
                 1, 6, 21, 2, 4.895f, 21, 4, 20.105f, 4, 19, 1, 4, 7, 0, 16, 3, 1, 16, 7, 0, 8, 3, 1, 8, 7, 0, 4, 11, 1, 20, 11,
             ],
             false, [4, 3, 20, 21]),
+        (
+            [
+                0, 11.5f, 20, 1, 5, 20, 2, 3.895f, 20, 3, 19.105f, 3, 18, 1, 3, 9, 2, 3, 7.895f, 3.895f, 7, 5, 7, 1, 6, 7,
+                2, 7.105f, 7, 8, 6.105f, 8, 5, 2, 8, 4.448f, 8.448f, 4, 9, 4, 1, 15, 4, 2, 15.552f, 4, 16, 4.448f, 16, 5,
+                2, 16, 6.105f, 16.895f, 7, 18, 7, 1, 19, 7, 2, 20.105f, 7, 21, 7.895f, 21, 9, 1, 21, 12, 0, 9, 13, 2, 9, 14.657f, 10.343f, 16, 12, 16,
+                2, 13.657f, 16, 15, 14.657f, 15, 13, 2, 15, 11.343f, 13.657f, 10, 12, 10, 2, 10.343f, 10, 9, 11.343f, 9, 13, 0, 19, 22,
+                2, 19.344f, 20.508f, 20.508f, 19.344f, 22, 19, 2, 20.508f, 18.656f, 19.344f, 17.492f, 19, 16,
+                2, 18.656f, 17.492f, 17.492f, 18.656f, 16, 19, 2, 17.492f, 19.344f, 18.656f, 20.508f, 19, 22,
+            ],
+            false, [3, 4, 22, 22]),
         (
             [
                 0, 5, 7, 1, 6, 7, 2, 7.105f, 7, 8, 6.105f, 8, 5, 2, 8, 4.448f, 8.448f, 4, 9, 4, 1, 15, 4, 2, 15.552f, 4, 16, 4.448f, 16, 5,
@@ -674,6 +702,14 @@ internal static class IconData
             false, [6, 3, 18, 21]),
         (
             [
+                0, 10, 9, 2, 10, 10.105f, 10.895f, 11, 12, 11, 2, 13.105f, 11, 14, 10.105f, 14, 9, 2, 14, 7.895f, 13.105f, 7, 12, 7,
+                2, 10.895f, 7, 10, 7.895f, 10, 9, 0, 8, 16, 2, 8, 14.895f, 8.895f, 14, 10, 14, 1, 14, 14, 2, 15.105f, 14, 16, 14.895f, 16, 16,
+                0, 3, 7, 1, 3, 5, 2, 3, 3.895f, 3.895f, 3, 5, 3, 1, 7, 3, 0, 3, 17, 1, 3, 19, 2, 3, 20.105f, 3.895f, 21, 5, 21, 1, 7, 21, 0, 17, 3,
+                1, 19, 3, 2, 20.105f, 3, 21, 3.895f, 21, 5, 1, 21, 7, 0, 17, 21, 1, 19, 21, 2, 20.105f, 21, 21, 20.105f, 21, 19, 1, 21, 17,
+            ],
+            false, [3, 3, 21, 21]),
+        (
+            [
                 0, 8, 7, 2, 8, 9.209f, 9.791f, 11, 12, 11, 2, 14.209f, 11, 16, 9.209f, 16, 7, 2, 16, 4.791f, 14.209f, 3, 12, 3,
                 2, 9.791f, 3, 8, 4.791f, 8, 7, 0, 6, 21, 1, 6, 19, 2, 6, 16.791f, 7.791f, 15, 10, 15, 1, 14, 15, 2, 16.209f, 15, 18, 16.791f, 18, 19,
                 1, 18, 21,
@@ -785,13 +821,17 @@ internal static class IconData
             (Icon.Zzz, "Sleep", "睡眠"),
             (Icon.Power, "Power", "电源"),
             (Icon.Lock, "Lock, needs a credential (a secured Wi‑Fi network)", "锁定、需要凭据（加密的 Wi‑Fi）"),
-            (Icon.Eye, "Show / hide content (passwords, desktop icons)", "显示 / 隐藏内容（密码、桌面图标）"),
-            (Icon.EyeOff, "Show / hide content (passwords, desktop icons)", "显示 / 隐藏内容（密码、桌面图标）"),
+            (Icon.Eye, "Show / hide content (passwords, desktop icons); `eye` also eye contact", "显示 / 隐藏内容（密码、桌面图标）；`eye` 也表示眼神接触"),
+            (Icon.EyeOff, "Show / hide content (passwords, desktop icons); `eye` also eye contact", "显示 / 隐藏内容（密码、桌面图标）；`eye` 也表示眼神接触"),
             (Icon.Settings, "Settings", "设置"),
             (Icon.Dots, "More", "更多"),
             (Icon.GripVertical, "Drag handle for reordering", "拖动排序的握把"),
             (Icon.Scissors, "Screenshot", "截图"),
             (Icon.Record, "Screen recording", "屏幕录制"),
+            (Icon.BadgeCc, "Live captions", "实时字幕"),
+            (Icon.CameraSpark, "Studio effects (the camera's picture enhanced)", "工作室效果（摄像头的画面增强）"),
+            (Icon.UserScan, "Automatic framing", "自动取景"),
+            (Icon.Background, "Background effects", "背景效果"),
             (Icon.Sparkles, "Enhancement that has to be turned on, e.g. enhanced search", "增强（需要开启的增强能力，例如增强搜索）"),
             (Icon.InfoCircle, "Explanation, hint", "说明、提示"),
         ]),

@@ -9,17 +9,20 @@
 // device and each app's volume, as on the Windows taskbar), the displays (each
 // one's brightness) and casting (wireless displays and the projection modes of
 // Win+P). The menu bar opens the Wi-Fi and Bluetooth pages alone, and the
-// weather's (now, the next hours and days). Drawn by Atrium; only the system's
+// weather's (now, the next hours and days), the network's, the system's load and the battery's. Drawn by Atrium; only the system's
 // dialogs and settings pages are left to Windows.
 #pragma once
 
 #include "control_rows.h"
 #include "motion.h"
+#include "shell/app_usage.h"
 #include "shell/audio_devices.h"
+#include "shell/battery_info.h"
 #include "shell/monitor_brightness.h"
 #include "shell/network_monitor.h"
 #include "shell/projection.h"
 #include "shell/radios.h"
+#include "shell/studio_effects.h"
 #include "shell/system_status.h"
 #include "shell/vpn.h"
 #include "shell/weather.h"
@@ -62,7 +65,8 @@ public:
 
     // What opens: the whole centre, or one of its pages alone (the menu bar's Wi-Fi, Bluetooth,
     // weather and network entries), which then has no way back to the rest: Esc and its header close it.
-    enum class Panel { All, Wifi, Bluetooth, Weather, Network };
+    enum class Panel { All, Wifi, Bluetooth, Weather, Network, System, Battery };
+    enum class SystemMetric { Cpu, Gpu, Memory };
     // anchor: the status ring on screen; bar: the bar's glass shape.
     void Open(RECT anchor, RECT bar, Panel panel = Panel::All);
     void Close(bool animate = true);
@@ -82,6 +86,14 @@ public:
     void SetWeather(const Weather& weather);
     // Live network throughput and 60-second history, for the menu bar's network speed page.
     void SetNetwork(const NetworkSnapshot& net);
+    // The menu bar's reading of each second (gpu -1: none), and which of them the system page opens on.
+    void AddSystemSample(int cpu, int gpu, int ram);
+    void SetMetric(SystemMetric metric, std::weak_ptr<const GpuEngines> engines)
+    {
+        metric_ = metric;
+        engines_ = std::move(engines);
+    }
+    SystemMetric Metric() const { return metric_; }
     // Windows reported the built-in screen's brightness (keys, quick settings).
     void BrightnessChanged(int percent);
     // An app session changed outside this panel (for example a taskbar gesture).
@@ -94,19 +106,22 @@ public:
     void SetDoNotDisturb(bool on);
     // The optional modules under the connections, in their rows (controlRows, control_rows.h): Stage
     // Manager's switch, the system's (energy saver, dark mode, mobile hotspot, Do Not Disturb, airplane
-    // mode, the desktop's icons), VPN (its own page with the phonebook's connections) and the actions
-    // (a screenshot, a recording, the calculator, Settings).
+    // mode, the desktop's icons), VPN (its own page with the phonebook's connections), studio effects (their own page)
+    // and the actions (a screenshot, a recording, live captions, the calculator, Settings).
     // buttonSize: a round module's diameter (controlButtonSize).
     void SetModules(std::vector<std::wstring> rows, int buttonSize);
 
     std::function<void()> onChanged; // volume, mute or the network changed: the bar's icon updates
     std::function<void(bool)> onStage; // Stage Manager's switch was pressed: on or off
     std::function<void(bool)> onDnd;   // Do Not Disturb switch was pressed: on or off
+    // Join the sampled process IDs to one task snapshot. Showing a stale task never starts it.
+    std::function<std::map<DWORD, std::wstring>()> appWindows;
+    std::function<void(const std::wstring&)> showApp;
     std::function<bool()> quietIsOurs; // True when Windows DND is held by Atrium's hideBanners setting
 
 private:
     friend struct ControlCenterAudioProbe;
-    enum class Page { Main, Wifi, Bluetooth, Sound, Cast, Displays, Weather, Network, Vpn };
+    enum class Page { Main, Wifi, Bluetooth, Sound, Cast, Displays, Weather, Network, System, Battery, Vpn, Studio };
     struct Hit {
         D2D1_RECT_F rect;
         std::wstring id;
@@ -117,6 +132,9 @@ private:
     static constexpr UINT WM_CC_BT_DONE = WM_APP + 0x5D; // a Bluetooth device was asked to connect or go (wParam: it answered)
     static constexpr UINT WM_CC_VPN = WM_APP + 0x5E;     // the VPN list was read (vpnSlot_)
     static constexpr UINT WM_CC_VPN_OP = WM_APP + 0x5F;  // a VPN was dialed or hung up (vpnOpSlot_)
+    static constexpr UINT WM_CC_BATTERY = WM_APP + 0x60; // the battery was read (batterySlot_)
+    static constexpr UINT WM_CC_USAGE = WM_APP + 0x61;   // the apps' use was read (usageReader_)
+    static constexpr UINT WM_CC_STUDIO = WM_APP + 0x62;  // the camera's effects were read (studioSlot_)
     static constexpr float kSliderH = design::kRowXl, kHeader = design::kRowL, kFooter = design::kRowM, kSection = design::kRowXs, kAppRowH = design::kRowL,
                            kModeH = design::kRowXl;
     // The weather page: the temperature now, the next hours, a row a day.
@@ -124,6 +142,8 @@ private:
     static constexpr int kDays = 5;
     // The menu bar's network speed card (matching the medium Network widget body).
     static constexpr float kNetBodyH = 136, kNetEmptyH = 88;
+    // The system page: the rings, the last minute's line, an app's row.
+    static constexpr float kSysTilesH = 100, kSysGraphH = design::kRowXl + design::kSpaceS, kSysRowH = design::kRowS;
     // The VPN empty state: 32 icon + gaps + title + two-line note + 24 vertical padding each side.
     static constexpr float kVpnEmptyH = 148;
     // Every page's list shows at most kListRows rows; more scroll within (PaintList).
@@ -213,6 +233,33 @@ private:
     void PaintWeatherHours(Canvas& c, const Theme& t, float y);
     void PaintWeatherDays(Canvas& c, const Theme& t, float y);
     void PaintNetwork(Canvas& c, const Theme& t, D2D1_RECT_F card);
+    void PaintSystem(Canvas& c, const Theme& t, D2D1_RECT_F card);
+    void PaintSystemGraph(Canvas& c, const Theme& t, float y);
+    void PaintSystemApps(Canvas& c, const Theme& t, float y);
+    float SystemHeight() const;
+    void OnAppUsage();
+    bool ActivateSystem(const std::wstring& id);
+    void PaintBattery(Canvas& c, const Theme& t, D2D1_RECT_F card);
+    void PaintBatteryNow(Canvas& c, const Theme& t, float y);
+    float BatteryHeight() const;
+    bool SaverShown() const;
+    void ReadBattery();
+    void OnBattery();
+    // Studio effects (control_studio.cpp): an effect of the camera, or a kind of one that is on.
+    struct StudioRow {
+        StudioEffect effect;
+        const wchar_t* title;
+        std::optional<Icon> icon; // none: a kind
+        uint64_t flags;           // the kind's
+        bool on;
+    };
+    std::vector<StudioRow> StudioRows() const;
+    float StudioHeight() const;
+    void PaintStudio(Canvas& c, const Theme& t, D2D1_RECT_F card);
+    void ReadStudio();
+    void OnStudio();
+    void ShowStudio(StudioState state);
+    bool ActivateStudio(const std::wstring& id);
     void PaintSound(Canvas& c, const Theme& t, D2D1_RECT_F card);
     void PaintSoundOutputRow(Canvas& c, const Theme& t, const AudioOutput& o, int idx, float w, float y);
     void PaintSoundAppRow(Canvas& c, const Theme& t, const AudioApp& a, int idx, float w, float y);
@@ -282,6 +329,7 @@ private:
     void SettleBluetooth(); // devices read: those on their way that got there (or gave up) are done
     bool BluetoothKnown() const { return radiosRead_ || btRadioKnown_; }
     // The VPN page (shell/vpn.h): the phonebook's connections read, one dialed or hung up.
+    bool Placed(const wchar_t* id) const; // a module in the rows
     bool VpnPlaced() const; // the module in the rows: its state on the main page, its page opened
     void ReadVpns();
     void OnVpns();
@@ -342,6 +390,7 @@ private:
     std::optional<bool> ModuleOn(const std::wstring& id, bool& known) const;
     void RunAction(const std::wstring& id);
     void FlipDnd();
+    void ReadModules(std::vector<std::wstring> ids);
     void ReadModules();                      // the system's switches, on the slow worker
     void FlipModule(const std::wstring& id); // a press on a system switch
     void TakeModules();                      // WM_CC_MODULES
@@ -476,6 +525,19 @@ private:
     std::optional<VpnOpResult> vpnOpSlot_;
     Weather weather_;
     NetworkSnapshot network_;
+    std::deque<std::array<int, 3>> system_; // the last minute, by SystemMetric
+    SystemMetric metric_ = SystemMetric::Cpu;
+    std::weak_ptr<const GpuEngines> engines_;
+    std::unique_ptr<AppUsageReader> usageReader_;
+    AppUsageReading usage_;
+    std::map<std::wstring, std::wstring> usageWindows_; // usage key to task key
+    std::wstring processor_ = ProcessorName();
+    BatteryInfo battery_;
+    std::optional<BatteryInfo> batterySlot_;
+    StudioState studio_;
+    bool studioRead_ = false;
+    std::array<uint64_t, kStudioEffects> studioKind_{kStudioOn, kStudioOn, kStudioOn}; // what an effect comes on as: its last kind
+    std::optional<StudioState> studioSlot_;
     Worker fastWorker_, slowWorker_, wifiWorker_, audioWorker_;
     VpnWorker vpnWorker_;
 };

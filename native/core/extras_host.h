@@ -55,6 +55,7 @@ public:
     std::function<void()> onPanelsChanged;                   // a popup opened (the notification cards step aside)
     std::function<void(const wchar_t* page)> onOpenSettings; // the empty stack's button
     std::function<RECT(HMONITOR monitor, RECT work)> clearOfBars; // the work area less the bars on that display: the sidebar's room
+    std::function<std::optional<bool>(HMONITOR)> sidebarOnLeft; // the edge the sidebar is at on that display; none: not there
     // Launchpad chooses apps for another list (Launchpad::Pick), on the display under the pointer.
     void PickApps(std::wstring title, const std::vector<std::wstring>& chosen, Launchpad::PickDone done);
     // Spotlight on the display under the pointer, or closed when open (the menu bar's magnifier).

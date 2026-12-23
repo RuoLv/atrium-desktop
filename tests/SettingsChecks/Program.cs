@@ -364,6 +364,27 @@ Require(parsed.NotifyAlways && parsed.NotifyTimeout == 15 && BarSettings.FromJso
         BarSettings.FromJson([], parsed).NotifyAlways &&
         BarSettings.FromJson(JsonNode.Parse("""{"notifyAlways":"bad"}""")!.AsObject(), parsed).NotifyAlways,
     "NotifyAlways and NotifyTimeout survive round-trip, partial update and malformed input.");
+// Disconnecting the preferred screen must not save the temporary placement over its settings.
+var laptop = new DesktopDisplay("built-in", "Laptop", "", true);
+var external = new DesktopDisplay("external", "External", "", false);
+var perScreen = new BarSettings { Displays = [new(laptop.Id) { Taskbar = false }, new(external.Id) { Taskbar = true, BarEdge = "left" }] };
+var persisted = perScreen.ToJson();
+Require(perScreen.ConnectedView(laptop, [laptop]).Taskbar && !perScreen.ViewOf(laptop).Taskbar, "Use the laptop temporarily while unplugged.");
+Require(!perScreen.ConnectedView(laptop, [laptop, external]).Taskbar && perScreen.ViewOf(external).BarEdge == "left" &&
+    JsonNode.DeepEquals(persisted, perScreen.ToJson()), "Replugging must restore the chosen display without rewriting preferences.");
+var offEverywhere = perScreen.Clone();
+offEverywhere.SetDisplay(external.Id, d => d with { Taskbar = false });
+Require(!offEverywhere.ConnectedView(laptop, [laptop]).Taskbar && perScreen.ViewOf(external).Taskbar, "All off is distinct from a detached bar.");
+
+nint addFrom = WidgetTarget.FromArgs(["--page", "widgets", "--add-from", "ff010abc"]);
+nint editWidget = WidgetTarget.FromArgs(["--widget", "ff010abc"]);
+Require(addFrom < 0 && editWidget > 0 && WidgetTarget.Id(addFrom) == "ff010abc" && WidgetTarget.Id(editWidget) == "ff010abc",
+    "Both widget menu actions must survive forwarding to a running settings window.");
+var options = new WidgetOptions { Lunar = false, Place = new("manual", "CN", "", "Shanghai", "31,121", "China Standard Time") };
+var calendarOptions = WidgetOptions.Read(options.ToJson());
+Require(!calendarOptions.Lunar && calendarOptions.Place == options.Place && WidgetOptions.Read([]).Lunar,
+    "Independent calendar location and lunar preference.");
+
 var displays = DesktopDisplay.Read();
 Require(displays.Count > 0 && displays.Any(d => d.Primary), "Connected displays and system primary must be discoverable.");
 Require(displays.All(d => d.Id.Length > 0 && d.Scale > 0 && d.Width > 0 && d.WorkWidth > 0), "Display IDs, geometry and scale must be valid.");
@@ -509,7 +530,8 @@ string protocolText = File.ReadAllText(Path.Combine(repoRoot!, "docs", "SETTINGS
 string protocolTable = protocolText[..protocolText.IndexOf("## 管道", StringComparison.Ordinal)];
 var docKeys = DocKeyRegex().Matches(protocolTable).Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
 var schemaKeySet = schemaKeys.Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
-var csKeys = new BarSettings { StartSize = "medium", StartIcon = "medium", Pins = [] }.ToJson().Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
+var csKeys = new BarSettings { StartSize = "medium", StartIcon = "medium", Pins = [], Displays = [] }
+    .ToJson().Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
 
 var altBase = new JsonObject();
 foreach (var (k, node) in schemaKeys)
@@ -526,6 +548,7 @@ foreach (var (k, node) in schemaKeys)
         "tint" => "#123456",
         "language" => "en",
         "stringArray" => new JsonArray("a.exe"),
+        "displays" => JsonNode.Parse("""[{"id":"external","taskbar":true,"barEdge":"left","widgetsOnRight":true}]"""),
         "pins" => new JsonArray(new JsonObject { ["name"] = "App", ["path"] = @"C:\app.exe", ["args"] = "--x", ["aumid"] = "", ["multipleWindows"] = true }),
         "material" => JsonNode.Parse("""
             {"preset":"frosted","transparency":0.8,"blur":1,"refraction":6,"edge":10,"dispersion":0.04,"highlight":0.45,"shadow":0.3,"tint":"#F5F5FA"}
@@ -537,7 +560,7 @@ var altBaseSettings = BarSettings.FromJson(altBase, new());
 
 var cases = new List<(string Label, JsonObject? BaseObj, BarSettings BaseSettings, JsonObject? PatchObj, string? RawPatch)>
 {
-    ("keys:populated", null, new(), JsonNode.Parse("""{"startSize":"medium","startIcon":"medium","pins":[]}""")!.AsObject(), null),
+    ("keys:populated", null, new(), JsonNode.Parse("""{"startSize":"medium","startIcon":"medium","pins":[],"displays":[]}""")!.AsObject(), null),
     ("empty:default", null, new(), new(), null), ("empty:alt", altBase, altBaseSettings, new(), null),
     ("v1:migration", null, new(), JsonNode.Parse("""{"version":1,"notifyListener":false}""")!.AsObject(), null),
     ("v2:no-migration", null, new(), JsonNode.Parse("""{"version":2,"notifyListener":false}""")!.AsObject(), null),
@@ -569,6 +592,18 @@ foreach (var (k, node) in schemaKeys)
                 for (int idx = 0; idx < maxItems + 3; idx++) over.Add($" item{idx} ");
                 Add("overMax", over);
             }
+            break;
+        case "displays":
+            Add("empty", new JsonArray());
+            Add("absent", null);
+            Add("multi", JsonNode.Parse("""
+                [{"id":"main","taskbar":false,"right":false,"menuBar":true,"sidebar":false,"sidebarOnLeft":true},
+                 {"id":"external","barEdge":"top","apps":"window","stage":true,"stageRight":false,"widgets":true,"widgetsOnRight":true}]
+                """));
+            Add("invalid", JsonNode.Parse("""
+                [null,{},{"id":"one","apps":"invalid","barEdge":"center","right":2},{"id":"one","taskbar":true}]
+                """));
+            Add("limit", new JsonArray(Enumerable.Range(0, 33).Select(i => new JsonObject { ["id"] = $"screen-{i}" }).ToArray()));
             break;
         case "pins":
             Add("empty", new JsonArray());
@@ -676,6 +711,9 @@ static void AssertSchemaCompliance(string label, JsonObject cs, JsonObject schem
             "string" or "language" => hasKey && val is JsonValue sv && sv.TryGetValue(out string? _),
             "stringArray" => hasKey && val is JsonArray sa && sa.All(e => e is JsonValue jv && jv.TryGetValue(out string? _)) &&
                 (s["maxCount"] is null || sa.Count <= s["maxCount"]!.GetValue<int>()),
+            "displays" => !hasKey || val is JsonArray ds && ds.Count <= s["maxCount"]!.GetValue<int>() &&
+                ds.All(d => d is JsonObject obj && obj["id"]?.GetValue<string>().Length > 0) &&
+                ds.Select(d => d!["id"]!.GetValue<string>()).Distinct().Count() == ds.Count,
             "pins" => (!hasKey || val is null)
                 ? s["optional"]?.GetValue<bool>() == true
                 : val is JsonArray pa && pa.Count <= (s["maxCount"]?.GetValue<int>() ?? 64),
@@ -765,7 +803,7 @@ try
         "Spotlight must be one of the Dock entries an icon pack can draw.");
 
     var imported = IconPackInstaller.ImportFolder(source, installRoot);
-    Require(imported.Ok && imported.PackId is { Length: > 0 }, "An icon pack folder must import.");
+    Require(imported.Ok && imported.PackId is { Length: > 0 }, $"Icon pack folder import failed: {imported.Error}");
     string importedId = imported.PackId!;
     Require(Directory.Exists(Path.Combine(installRoot, importedId)), "The imported pack must be stored under Icons.");
 
@@ -774,8 +812,9 @@ try
         "The imported pack must list with its name, its app icon and its taskbar entries.");
 
     var repeated = IconPackInstaller.ImportFolder(source, installRoot);
-    Require(repeated.Ok && repeated.PackId != importedId && IconPackCatalog.List(installRoot).Count == 2,
-        "Importing the same pack again must get a unique id.");
+    Require(repeated.Ok, $"Second icon pack import failed: {repeated.Error}");
+    Require(repeated.PackId is { Length: > 0 } && repeated.PackId != importedId, "The second icon pack must get a distinct id.");
+    Require(IconPackCatalog.List(installRoot).Count == 2, "Both installed copies must be listed.");
     Require(IconPackInstaller.Remove(importedId, installRoot) && !Directory.Exists(Path.Combine(installRoot, importedId)),
         "An installed pack must be removable.");
     Require(!IconPackInstaller.Remove("..", installRoot), "A pack id must never reach outside Icons.");
@@ -792,7 +831,7 @@ try
     }
     var zipped = IconPackInstaller.ImportZip(zipPath, installRoot);
     Require(zipped.Ok && IconPackCatalog.List(installRoot).Any(p => p.Name == "Zipped"),
-        "An icon pack zip must import, taking the one folder inside it.");
+        $"The icon pack zip must import its single folder: {zipped.Error}");
 
     string evilZip = Path.Combine(packCheckRoot, "evil.zip");
     using (var zip = ZipFile.Open(evilZip, ZipArchiveMode.Create))

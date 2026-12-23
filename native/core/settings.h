@@ -25,6 +25,15 @@ inline constexpr const wchar_t* kMenuBarDefaultItems[] = {L"atrium",  L"settings
 // Always on it: the system's own state (no switch for them).
 inline constexpr const wchar_t* kMenuBarFixedItems[] = {L"weather", L"bluetooth", L"battery", L"network"};
 
+// One display's own choices (the Displays page; display_setup.h). What is not set follows the default.
+struct DisplaySetup {
+    std::wstring id; // the monitor's device-interface ID
+    std::optional<bool> taskbar, right, menuBar, sidebar, sidebarOnLeft, stage, stageRight, widgets, widgetsOnRight;
+    std::wstring barEdge; // bottom | top | left | right (empty: barEdge)
+    std::wstring apps;    // all | window (empty: all)
+    bool operator==(const DisplaySetup&) const = default;
+};
+
 // One glass material: what a preset sets. Settings keeps the global one in its own fields.
 struct Material {
     std::wstring preset = L"liquid"; // liquid | frosted | custom (informational)
@@ -168,8 +177,11 @@ struct Settings {
     std::vector<std::wstring> controlRows{L"wide:stage"}; // the control centre's optional modules in rows (control_rows.h)
     int controlButtonSize = 56; // a round button's diameter there, DIP (56, 64 or 72; its row is 72 tall)
     // One Dock, summoned at another display's bottom edge, as on macOS.
-    std::wstring dockDisplayMode = L"follow"; // follow (at the active display) | primary | fixed | all
+    std::wstring dockDisplayMode = L"follow"; // follow (at the active display) | all (each display as `displays` has it)
+    std::optional<std::vector<DisplaySetup>> displays; // each display's own choices (none yet: converted at the start from the modes below)
     double dockDisplayDelay = 450;   // milliseconds at another display's bottom edge (100..2000)
+    // Read from settings older than `displays` only (ConvertDisplaySettings), as are widgetDisplayMode,
+    // stageDisplayMode and stageOuterEdge.
     std::wstring dockDisplay;        // fixed display's device-interface ID
     std::wstring desktopDisplay;     // widgets and Stage Manager; empty follows the system primary
     std::wstring taskbarApps = L"all"; // all | primaryAndWindow | window

@@ -486,7 +486,7 @@
                     <StackPanel x:Name="MainWidgets" Visibility="Collapsed" Spacing="24">
                         <StackPanel x:Name="WidgetMapBlock" Spacing="8">
                             <Border x:Name="WidgetStage" Height="320" CornerRadius="24"
-                                    Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnWidgetStageSizeChanged">
+                                    Background="{StaticResource StagePlaceholderBrush}" SizeChanged="OnWidgetStageSizeChanged" Tapped="OnWidgetStageTapped">
                                 <Grid>
                                     <Viewbox Stretch="Fill">
                                         <Canvas x:Name="WidgetMap" Width="1" Height="1" />
@@ -494,34 +494,46 @@
                                     <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
                                 </Grid>
                             </Border>
-                            <TextBlock x:Name="WidgetMapCaption" Style="{StaticResource FootnoteStyle}" Margin="4,0,0,0" />
-                        </StackPanel>
-                        <StackPanel>
                             <Grid>
-                                <TextBlock Text="Add widgets" Style="{StaticResource SectionStyle}" />
-                                <local:SegmentTrack x:Name="WidgetCategories" HorizontalAlignment="Right" Margin="0,0,0,8">
-                                    <RadioButton GroupName="widgetcategory" Content="All" Tag="All" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" IsChecked="True" />
-                                    <RadioButton GroupName="widgetcategory" Content="Clock" Tag="Clock" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Weather" Tag="Weather" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Calendar" Tag="Calendar" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Productivity" Tag="Productivity" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Photos" Tag="Photos" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Music" Tag="Music" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="Desktop" Tag="Desktop" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                    <RadioButton GroupName="widgetcategory" Content="System" Tag="System" Style="{StaticResource SegmentStyle}"
-                                                 Checked="OnWidgetCategoryChecked" />
-                                </local:SegmentTrack>
+                                <TextBlock x:Name="WidgetMapHint" Text="Select a widget in the preview to customize it" Style="{StaticResource FootnoteStyle}"
+                                           VerticalAlignment="Center" Margin="4,0,0,0" />
+                                <Border x:Name="WidgetDisplays" HorizontalAlignment="Right" />
                             </Grid>
-                            <StackPanel x:Name="WidgetGallery" Spacing="16" />
-                            <TextBlock x:Name="WidgetHint" Style="{StaticResource FootnoteStyle}" Margin="4,8,0,0" Visibility="Collapsed" />
+                        </StackPanel>
+                        <!-- One page a category: the chosen widget's settings, then what can be added -->
+                        <StackPanel Spacing="16">
+                            <local:SegmentTrack x:Name="WidgetCategories">
+                                <RadioButton GroupName="widgetcategory" Content="Clock" Tag="Clock" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" IsChecked="True" />
+                                <RadioButton GroupName="widgetcategory" Content="Weather" Tag="Weather" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="Calendar" Tag="Calendar" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="Productivity" Tag="Productivity" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="Photos" Tag="Photos" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="Music" Tag="Music" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="Desktop" Tag="Desktop" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                                <RadioButton GroupName="widgetcategory" Content="System" Tag="System" Style="{StaticResource SegmentStyle}"
+                                             Checked="OnWidgetCategoryChecked" />
+                            </local:SegmentTrack>
+                            <StackPanel x:Name="WidgetOptionsBlock" Visibility="Collapsed">
+                                <TextBlock x:Name="WidgetOptionsTitle" Style="{StaticResource SectionStyle}" />
+                                <Border Style="{StaticResource TileStyle}">
+                                    <Grid>
+                                        <local:LocationPicker x:Name="SharedLocation" />
+                                        <StackPanel x:Name="WidgetOptionRows" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="Add widgets" Style="{StaticResource SectionStyle}" />
+                                <StackPanel x:Name="WidgetGallery" />
+                                <TextBlock x:Name="WidgetHint" Style="{StaticResource FootnoteStyle}" Margin="4,8,0,0" Visibility="Collapsed" />
+                            </StackPanel>
                         </StackPanel>
                     </StackPanel>
 
@@ -953,6 +965,8 @@
                         <local:StageInspector x:Name="SideStage" Visibility="Collapsed" />
                         <!-- Widgets: on or off, what the glass shows -->
                         <local:WidgetsInspector x:Name="SideWidgets" Visibility="Collapsed" />
+                        <!-- Displays: what the chosen one shows -->
+                        <local:DisplaysInspector x:Name="SideDisplays" Visibility="Collapsed" />
                     </StackPanel>
                 </ScrollViewer>
             </Grid>

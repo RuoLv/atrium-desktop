@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "ui/display_setup.h"
 #include "ui/stage_displays.h"
 #include "ui/stage_manager.h"
 
@@ -17,6 +18,53 @@ atrium::DisplayInfo MakeDisplay(HMONITOR mon, const wchar_t* id, RECT bounds, bo
 }
 
 } // namespace
+
+TEST(DisplaySetupTest, UpgradeUnpluggedThenReconnect)
+{
+    using namespace atrium;
+    const auto main = MakeDisplay(nullptr, L"laptop", {0, 0, 1920, 1080}, true);
+    const auto other = MakeDisplay(nullptr, L"desk", {1920, 0, 3840, 1080}, false);
+    Settings old;
+    old.dockDisplayMode = L"fixed";
+    old.dockDisplay = old.desktopDisplay = other.id;
+    old.widgetDisplayMode = L"desktop";
+    old.stageManager = old.menuBar = true;
+    old.taskbarApps = L"primaryAndWindow";
+    old.taskbarRightPrimaryOnly = true;
+    ConvertDisplaySettings(old, {main});
+    ASSERT_TRUE(old.displays);
+    Settings saved;
+    ASSERT_TRUE(Settings::FromJson(old.ToJson(), Settings{}, saved));
+    ASSERT_EQ(saved.displays, old.displays);
+    EXPECT_FALSE(DisplayViewFor(saved, main.id, true).taskbar);
+    EXPECT_TRUE(ConnectedView(saved, main, {main}).taskbar);
+    const std::vector<DisplayInfo> both{main, other};
+    ConvertDisplaySettings(saved, both);
+    EXPECT_EQ(saved.displays, old.displays);
+    for (const auto feature : {&DisplayView::taskbar, &DisplayView::stage, &DisplayView::menuBar, &DisplayView::widgets}) {
+        auto active = DisplaysShowing(saved, both, feature);
+        ASSERT_EQ(active.size(), 1u);
+        EXPECT_EQ(active.front().id, other.id);
+        auto unplugged = DisplaysShowing(saved, {main}, feature);
+        ASSERT_EQ(unplugged.size(), 1u);
+        EXPECT_EQ(unplugged.front().id, main.id);
+    }
+    const auto view = ConnectedView(saved, other, both);
+    EXPECT_FALSE(view.right);
+    EXPECT_EQ(view.apps, L"window");
+}
+
+TEST(DisplaySetupTest, DisabledEverywhereDoesNotForceABar)
+{
+    using namespace atrium;
+    Settings settings;
+    settings.dockDisplayMode = L"all";
+    settings.displays = std::vector<DisplaySetup>{{.id = L"laptop", .taskbar = false}, {.id = L"desk", .taskbar = false}};
+    const auto main = MakeDisplay(nullptr, L"laptop", {0, 0, 1920, 1080}, true);
+    EXPECT_TRUE(DisplaysShowing(settings, {main}, &DisplayView::taskbar).empty());
+    settings.displays->back().taskbar = true;
+    EXPECT_TRUE(ConnectedView(settings, main, {main}).taskbar);
+}
 
 TEST(StageDisplaysTest, OuterEdgeAndTargets)
 {

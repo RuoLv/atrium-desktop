@@ -12,6 +12,7 @@
 
 #include "bar_edge.h"
 #include "shell/app_catalog.h"
+#include "shell/displays.h"
 #include "ui/glass_menu.h"
 #include "render/music_bars.h"
 #include "ui/widget_faces.h"
@@ -24,23 +25,13 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace atrium {
 
 class MediaSessionWatcher;
 struct WidgetStackPlan;
-
-struct WidgetLocationConfig {
-    bool manual = false;
-    std::wstring country;
-    std::wstring region;
-    std::wstring city;
-    std::wstring coords;
-    std::wstring timezone;
-
-    bool operator==(const WidgetLocationConfig&) const = default;
-};
 
 struct WidgetDisplay {
     std::wstring id;
@@ -53,6 +44,19 @@ struct WidgetDisplay {
     std::optional<BarEdge> barEdge = BarEdge::Bottom;
     float scale = 0.f; // <= 0: resolved via PopupScale(work)
     bool menuBar = false; // top menu bar enabled on this display: keep 24 DIP top strip across all visibility modes
+    bool widgets = true;  // widgets show on this display
+    bool onRight = false; // the grid hugs the right edge
+
+    WidgetDisplay WithGeometry(const DisplayInfo& d) const
+    {
+        WidgetDisplay next = *this;
+        next.monitor = d.monitor;
+        next.bounds = d.bounds;
+        next.work = d.work;
+        next.primary = d.primary;
+        next.scale = 0.f;
+        return next;
+    }
 };
 
 struct WidgetRecord {
@@ -84,7 +88,7 @@ RECT WidgetDisplayWorkArea(const WidgetDisplay& display);
 float WidgetDisplayScale(const WidgetDisplay& display);
 int WidgetDisplayCols(const WidgetDisplay& display);
 int WidgetDisplayRows(const WidgetDisplay& display);
-RECT WidgetDisplayCellRect(const WidgetDisplay& display, int col, int row, WidgetSize size, bool onRight);
+RECT WidgetDisplayCellRect(const WidgetDisplay& display, int col, int row, WidgetSize size);
 WidgetContent CopyWidgetContent(const WidgetContent& src);
 bool ParseWidgetLayoutJson(const std::wstring& text, const std::wstring& desktopDisplayId, WidgetLayoutData& out);
 std::wstring SerializeWidgetLayoutJson(const WidgetLayoutData& data);
@@ -92,7 +96,7 @@ bool RebindWidgetDisplays(std::vector<WidgetRecord>& widgets, const std::vector<
 bool SeedMissingWidgetDisplays(std::vector<WidgetRecord>& widgets, std::vector<std::wstring>& seededDisplays, const std::vector<WidgetDisplay>& displays,
                                const std::wstring& desktopDisplayId, bool allDisplays);
 WidgetDropTarget ResolveWidgetDropTarget(const std::vector<WidgetDisplay>& activeDisplays, const std::wstring& sourceDisplay, int sourceCol, int sourceRow,
-                                         WidgetSize size, RECT droppedRect, POINT releasePoint, bool onRight, const std::vector<WidgetPlacement>& occupied);
+                                         WidgetSize size, RECT droppedRect, POINT releasePoint, const std::vector<WidgetPlacement>& occupied);
 
 class DesktopWidgets {
 public:
@@ -103,7 +107,6 @@ public:
 
     void SetEnabled(bool on);
     void SetStatus(const SystemStatus& status);
-    void SetOnRight(bool onRight);
     // Connected displays with per-display stage side and bar edge, the resolved desktop display ID,
     // and whether widgets appear on every connected display ("all") or only the desktop display ("desktop").
     void SetDisplays(std::vector<WidgetDisplay> displays, std::wstring desktopDisplayId, bool allDisplays, bool refresh = false);
@@ -111,16 +114,20 @@ public:
     void SetLocation(const WidgetLocationConfig& location);
     // A language change: the weather's labels are fetched, so fetch them again and repaint.
     void ReloadLanguage();
-    // Adds a widget in the first free place on `displayId` (or pending widget-menu target / desktop display); false when there is no room.
-    bool Add(WidgetKind kind, WidgetSize size, const std::wstring& displayId = {});
-    void ClearAddTarget();
+    // Adds a widget in the first free place on `displayId` (or the desktop display); false when there is no room.
+    // `options`: its own settings as JSON (docs/SETTINGS-PROTOCOL.md, "Widget options"; empty: the defaults).
+    bool Add(WidgetKind kind, WidgetSize size, const std::wstring& displayId = {}, const std::wstring& options = {});
+    // A widget's own settings, from the settings app: `options` names it by "id"; false when it is gone.
+    bool SetOptions(const std::wstring& options);
     void OnShellRestart();
     void ReconnectMedia();
     void SampleNetworkWith(NetworkMonitor& bar);
+    void SetMenuGpu(bool active);
+    void SetGpuPercent(int percent) { world_.gpu = float(percent) / 100.f; }
     static bool ParseNames(const std::wstring& kind, const std::wstring& size, WidgetKind& outKind, WidgetSize& outSize);
 
     std::function<void()> onCalendar;    // a calendar widget was clicked
-    std::function<void()> onAddWidgets;  // "添加小组件…": the settings app's widget gallery
+    std::function<void(const std::wstring& id, bool addFrom)> onWidgetSettings; // gallery on this display, or edit this widget
     // The apps' box's “+”: Launchpad picking apps (those `chosen` ticked), done with the ones ticked.
     std::function<void(const std::vector<std::wstring>& chosen, std::function<void(const std::vector<CatalogApp>&)> done)> onPickApps;
     std::function<void()> onStatusRequest;
@@ -141,8 +148,11 @@ private:
     void BlinkCaret();
     void OnPhotoReady(LPARAM lp);
     void InvalidateKind(WidgetKind kind);
-    SYSTEMTIME ResolveWidgetClockTime() const;
-    std::wstring ResolveWidgetCity() const;
+    // `w`: the widget asked for (its own place, where it has one); none: the shared place.
+    SYSTEMTIME ResolveWidgetClockTime(const Widget* w = nullptr) const;
+    std::wstring ResolveWidgetCity(const Widget* w = nullptr) const;
+    void SyncOwnWeather(Widget& w); // the forecast of a widget with its own place
+    void StopGpu();
     void Build();
     void BuildWidget(Widget& w);
     void Clear();
@@ -256,19 +266,17 @@ private:
     HWND topmostFloor_ = nullptr; // dedicated invisible 0x0 topmost-band anchor
     HWINEVENTHOOK hook_ = nullptr, minHook_ = nullptr, showHook_ = nullptr, uncloakHook_ = nullptr;
     bool enabled_ = false;
-    bool onRight_ = false;
     bool allDisplays_ = false;
     std::wstring desktopDisplayId_;
     std::vector<WidgetDisplay> displays_;
     std::vector<std::wstring> seededDisplays_;
-    std::wstring addTargetDisplay_;
-    HWND addTargetWindow_ = nullptr;
     bool oleReady_ = false;
     std::vector<std::unique_ptr<Widget>> widgets_;
     WidgetWorld world_;
     WidgetLocationConfig location_;
     WidgetMaterial material_ = WidgetMaterial::Glass;
     std::unique_ptr<WeatherSource> weather_;
+    Weather sharedWeather_; // its latest: the shared place's
     std::unique_ptr<BluetoothBatteries> bluetooth_;
     std::unique_ptr<NetworkMonitor> network_;
     std::unique_ptr<MediaSessionWatcher> media_; // while a music widget shows
@@ -282,6 +290,10 @@ private:
     uint64_t cpuIdle_ = 0, cpuTotal_ = 0; // the last GetSystemTimes
     bool diskSampled_ = false;
     ULONGLONG lastDiskSampleMs_ = 0;
+    std::unordered_map<std::wstring, std::pair<float, double>> disks_; // by drive ("" is Windows'): in use 0..1, GB free
+    bool menuGpu_ = false;
+    HANDLE gpuQuit_ = nullptr; // the graphics load, read off the UI thread while a system widget shows it
+    std::thread gpuThread_;
     unsigned photoGen_ = 0;
     std::mutex photoMu_;
     std::condition_variable photoCv_;

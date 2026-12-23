@@ -29,7 +29,6 @@ public:
 
     void ApplySettings(const Settings& s, const std::vector<DisplayInfo>& displays, bool suspended = false);
     void SyncDisplays(const std::vector<DisplayInfo>& displays, bool refresh = false);
-    void SetBarEdge(BarEdge edge);
     bool Enabled() const { return Active(); }
     bool Suspended() const { return suspended_; }
     bool Excluded(const std::wstring& app) const { return StageAppExcluded(excluded_, app); }
@@ -54,7 +53,7 @@ private:
     void LoadFromDisk();
     void SaveToDisk();
     void ConfigureStage(StageManager& stage, const StageDisplayTarget& target, HMONITOR legacyMonitor);
-    void ApplyParamsToStage(StageManager& stage, bool onRight) const;
+    void ApplyParamsToStage(StageManager& stage, bool onRight, BarEdge barEdge) const;
     void RetireStages(std::vector<std::unique_ptr<StageManager>>& retired);
 
     HINSTANCE instance_ = nullptr;
@@ -65,8 +64,6 @@ private:
     bool enabled_ = false;
     bool suspended_ = false;
     bool applied_ = false;
-    bool onRight_ = false;
-    bool outerEdge_ = false;
     bool autoHide_ = false;
     bool minimizeToStrip_ = false;
     bool dragMerge_ = true;
@@ -74,9 +71,8 @@ private:
     bool closeButton_ = true;
     bool scrollWrap_ = true;
     bool notFullscreen_ = true;
-    BarEdge barEdge_ = BarEdge::Bottom;
-    std::wstring displayMode_ = L"all";
-    std::wstring desktopDisplay_;
+    std::vector<StageDisplayTarget> Targets(const std::vector<DisplayInfo>& displays) const;
+    Settings settings_; // which displays it is on, and the side there (display_setup.h)
     std::vector<std::wstring> excluded_ = DefaultStageExcluded();
     std::unordered_map<std::wstring, StageDisplaySavedState> savedByDisplay_;
     std::optional<StageDisplaySavedState> legacyState_;

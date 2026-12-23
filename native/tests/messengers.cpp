@@ -360,11 +360,21 @@ TEST(MessengersTest, NoticeRouting)
                 ChooseNoticeAppRoute({}) == NoticeAppRoute::ShellOpen &&
                 ChooseNoticeAppRoute({true, false, true, false, true, true, true}) == NoticeAppRoute::OpenSystemNotificationCenter)
         << "notice app routing";
-    EXPECT_TRUE(ShouldOpenSystemNotificationCenter(L"windows", L"Microsoft.ScreenSketch_8wekyb3d8bbwe!App") &&
-                ShouldOpenSystemNotificationCenter(L"windows", L"MicrosoftWindows.Client.CBS_cw5n1h2txyewy!ScreenClippingHost") &&
-                !ShouldOpenSystemNotificationCenter(L"wechat", L"Microsoft.ScreenSketch_8wekyb3d8bbwe!App") &&
-                !ShouldOpenSystemNotificationCenter(L"windows", L"Microsoft.WindowsStore_8wekyb3d8bbwe!App"))
+    EXPECT_TRUE(IsSystemNotice(L"windows", L"Microsoft.ScreenSketch_8wekyb3d8bbwe!App") &&
+                IsSystemNotice(L"windows", L"MicrosoftWindows.Client.CBS_cw5n1h2txyewy!ScreenClippingHost") &&
+                !IsSystemNotice(L"wechat", L"Microsoft.ScreenSketch_8wekyb3d8bbwe!App") &&
+                !IsSystemNotice(L"windows", L"Microsoft.WindowsStore_8wekyb3d8bbwe!App"))
         << "#179: snipping tool Windows toasts route to Windows notification center";
+}
+
+TEST(MessengersTest, SystemToastIdsNeverLaunchAsApps)
+{
+    const auto route = [](const std::wstring& id) {
+        return ChooseNoticeAppRoute({.hasTrayIcon = true, .systemNotice = IsSystemNotice(L"windows", id)}, FoldCase(id));
+    };
+    EXPECT_EQ(route(L"Windows.SystemToast.StartupApp"), NoticeAppRoute::OpenStartupApps);
+    EXPECT_EQ(route(L"Windows.SystemToast.AutoPlay"), NoticeAppRoute::OpenSystemNotificationCenter);
+    EXPECT_EQ(route(L"Other.Windows.SystemToast.StartupApp"), NoticeAppRoute::ClickTrayIcon);
 }
 
 TEST(MessengersTest, ToastActivationUsesSenderSpecificBodyActions)

@@ -134,7 +134,7 @@ public sealed partial class MainWindow
         _sbSideTrack = Segments("sidebarside", [("Right side", "right"), ("Left side", "left")],
             tag =>
             {
-                CurrentSettings.SidebarOnLeft = tag == "left";
+                CurrentSettings.SetEverySidebarSide(tag == "left");
                 UpdateSidebarControls();
             });
         _sbClipboardSwitch = Toggle("Clipboard", "Clipboard", "Shows what you copied recently.",

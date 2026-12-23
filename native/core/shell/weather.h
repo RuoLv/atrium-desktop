@@ -89,6 +89,8 @@ public:
 
     // `message` is posted to `notify` with a new Latest().
     WeatherSource(HWND notify, UINT message);
+    // One widget's own place: its forecast is kept in a file of its own.
+    WeatherSource(HWND notify, UINT message, std::wstring cachePath);
     WeatherSource(HWND notify, UINT message, Fetcher fetcher);
     ~WeatherSource();
     WeatherSource(const WeatherSource&) = delete;
@@ -101,6 +103,7 @@ public:
 
 private:
     struct State;
+    WeatherSource(HWND notify, UINT message, Fetcher fetcher, std::wstring cachePath, bool shared);
 
     std::shared_ptr<State> state_;
     std::thread thread_;

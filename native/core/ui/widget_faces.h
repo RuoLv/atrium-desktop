@@ -26,8 +26,25 @@ namespace atrium {
 
 // Music: the session playing, as the now-playing card shows it. DeskFiles, DeskApps: the desktop's files
 // and its apps' shortcuts gathered into a box (desktop organizers).
-// New kinds go last: HandleAddWidgetMessage accepts up to DeskApps.
-enum class WidgetKind { Clock, Calendar, Battery, Digital, System, Notes, Reminders, Photos, Weather, Bluetooth, Network, Music, DeskFiles, DeskApps };
+// New kinds go last: HandleAddWidgetMessage accepts up to WeatherCalendar.
+enum class WidgetKind {
+    Clock,
+    Calendar,
+    Battery,
+    Digital,
+    System,
+    Notes,
+    Reminders,
+    Photos,
+    Weather,
+    Bluetooth,
+    Network,
+    Music,
+    DeskFiles,
+    DeskApps,
+    WeatherCalendar
+};
+inline bool ShowsWeather(WidgetKind kind) { return kind == WidgetKind::Weather || kind == WidgetKind::WeatherCalendar; }
 enum class WidgetSize { Small, Medium, Large };
 // Glass: the bar's clear glass, its ink adapting to what shows through. Dusk: the same glass
 // dimmed by a dark veil, everything on it white (macOS's dimmed desktop widgets). Color: each
@@ -149,7 +166,20 @@ inline std::wstring CanonicalCity(const std::wstring& name)
 // The world clocks of a widget (the medium Clock shows four, the medium Digital three): its own
 // choice where it made one, else the defaults.
 bool HasWorldClocks(WidgetKind kind, WidgetSize size);
+std::vector<std::wstring> WidgetMetrics(const std::vector<std::wstring>& chosen); // a system widget's gauges, in order
 std::vector<std::wstring> WidgetCities(WidgetKind kind, const std::vector<std::wstring>& chosen);
+
+// A place for the clocks and the weather: Windows' location, or a chosen city.
+struct WidgetLocationConfig {
+    bool manual = false;
+    std::wstring country;
+    std::wstring region;
+    std::wstring city;
+    std::wstring coords;
+    std::wstring timezone;
+
+    bool operator==(const WidgetLocationConfig&) const = default;
+};
 
 struct Reminder {
     std::wstring text;
@@ -160,6 +190,12 @@ struct Reminder {
 inline constexpr size_t kNoSelection = size_t(-1);
 
 struct WidgetContent {
+    std::wstring id;                           // its own name, kept across launches (saved)
+    std::vector<std::wstring> metrics;         // system: up to three of cpu, gpu, memory, disk (empty: all but gpu; saved)
+    std::wstring drive;                        // system: the disk shown, "D:" (empty: Windows'; saved)
+    std::optional<WidgetLocationConfig> location; // clock, digital, weather: its own place (none: the shared one; saved)
+    bool lunar = true;                         // calendar: the lunar dates (saved)
+    int photoMinutes = 10;                     // photos: minutes until the next one (0: stays; saved)
     std::wstring text;           // notes
     std::vector<Reminder> items; // reminders
     std::wstring folder;         // photos: the folder (empty: Pictures)
@@ -201,7 +237,8 @@ struct WidgetWorld {
     std::wstring city; // the local time zone's first city
     const ChineseCalendar* lunar = nullptr;
     SystemStatus status;
-    float cpu = 0, memory = 0, disk = 0; // in use, 0..1
+    float cpu = 0, memory = 0, disk = 0; // in use, 0..1; the disk: the painted widget's
+    float gpu = -1;                      // -1: not read, or no counters
     double memoryGb = 0, memoryTotalGb = 0, diskFreeGb = 0;
     Weather weather; // the forecast (weather.ok false: none yet)
     std::vector<BluetoothBattery> bluetooth; // the connected devices' batteries

@@ -168,11 +168,13 @@ struct OverflowButtonCandidate {
     bool isAnchor = false;           // AutomationId == "NotifyItemIcon"
     bool isSystemTrayNormal = false; // AutomationId == "SystemTrayIcon" && ClassName == "SystemTray.NormalButton"
     bool hasChevronAncestor = false; // RawView ancestor ClassName/AutomationId contains "Chevron" (e.g. SystemTray.ChevronIconView)
+    bool hasChevronName = false; // exact match to Explorer's localized automation name
 };
 
 enum class OverflowChevronReason {
     None,
     ChevronAncestor,
+    ChevronName,
     BeforeAnchor,
     FirstWithoutAnchor,
 };
@@ -197,7 +199,7 @@ inline OverflowChevronSelection SelectOverflowChevron(const std::vector<Overflow
             out.anchor = true;
         if (!b.isSystemTrayNormal)
             continue;
-        if (b.hasChevronAncestor) {
+        if (b.hasChevronAncestor || b.hasChevronName) {
             ++out.chevronMatches;
             chevronAncestorIndex = i;
         }
@@ -211,7 +213,7 @@ inline OverflowChevronSelection SelectOverflowChevron(const std::vector<Overflow
     }
     if (out.chevronMatches == 1) {
         out.index = chevronAncestorIndex;
-        out.reason = OverflowChevronReason::ChevronAncestor;
+        out.reason = buttons[static_cast<size_t>(out.index)].hasChevronAncestor ? OverflowChevronReason::ChevronAncestor : OverflowChevronReason::ChevronName;
     } else if (out.chevronMatches > 1) {
         return out; // ambiguous multiple chevrons: fail closed
     } else if (out.anchor && out.before == 1) {

@@ -326,6 +326,13 @@ TEST(TrayClickTest, OverflowChevronSelection)
     EXPECT_EQ(s.index, -1) << "does not misclick SystemTrayIcon when no overflow window or chevron ancestor exists";
     EXPECT_EQ(s.reason, OverflowChevronReason::None) << "does not misclick SystemTrayIcon when no overflow window or chevron ancestor exists";
 
+    // #529: before the overflow exists, the IME and the chevron can be siblings.
+    constexpr OverflowButtonCandidate kNamed{.isSystemTrayNormal = true, .hasChevronName = true};
+    s = SelectOverflowChevron({kSys, kNamed}, false);
+    EXPECT_EQ(s.index, 1);
+    EXPECT_EQ(s.reason, OverflowChevronReason::ChevronName);
+    EXPECT_EQ(SelectOverflowChevron({kNamed, kNamed}, false).index, -1);
+
     // Case 6: Startup empty bridge.
     s = SelectOverflowChevron({}, true);
     EXPECT_EQ(s.index, -1) << "empty bridge returns None";

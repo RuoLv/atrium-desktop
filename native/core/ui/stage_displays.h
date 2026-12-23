@@ -1,6 +1,7 @@
 // Pure multi-monitor Stage Manager topology, side-resolution, and state JSON helpers.
 #pragma once
 
+#include "bar_edge.h"
 #include "shell/displays.h"
 
 #include <windows.h>
@@ -21,6 +22,7 @@ struct StageDisplayTarget {
     std::wstring id;
     HMONITOR monitor = nullptr;
     bool onRight = false;
+    BarEdge barEdge = BarEdge::Bottom; // the taskbar's, on this display
 };
 
 struct StageSavedWindow {

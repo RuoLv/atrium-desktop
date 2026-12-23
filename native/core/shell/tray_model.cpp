@@ -352,18 +352,19 @@ void LogTrayRefresh(bool changed, size_t iconCount, int recognised, bool ordered
         Log(L"tray: slow unchanged refresh totalMs=%llu uiaMs=%llu", elapsedMs, readMs);
 }
 
+bool TrayOwnerIsLive(HWND window, DWORD pid)
+{
+    DWORD owner = 0;
+    return GetWindowThreadProcessId(window, &owner) != 0 && (!pid || owner == pid);
+}
+
 bool ExplorerRecordIsLive(const TrayIcon& icon)
 {
     uint32_t pid = 0;
     uint64_t hwnd = 0, uid = 0;
     if (!tray::ParseExplorerRecordId(icon.recordId, pid, hwnd, uid) || !hwnd)
         return true;
-    const HWND w = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd));
-    if (!IsWindow(w))
-        return false;
-    DWORD owner = 0;
-    GetWindowThreadProcessId(w, &owner);
-    return pid == 0 || owner == 0 || owner == pid;
+    return TrayOwnerIsLive(reinterpret_cast<HWND>(static_cast<uintptr_t>(hwnd)), pid);
 }
 
 bool ExplorerRecordMatchesHosted(const TrayIcon& icon, const HostIcon& gone)
@@ -419,6 +420,18 @@ std::vector<TrayIcon> MergeSnapshotIcons(const std::vector<TrayIcon>& explorer, 
 } // namespace
 
 namespace tray_detail {
+
+bool CanOpenExistingIcon(const TrayIcon& icon)
+{
+    if (!icon.hostKey.empty())
+        return !icon.hostWindow || TrayOwnerIsLive(icon.hostWindow, icon.pid);
+    if (!ExplorerRecordIsLive(icon))
+        return false;
+    // A packaged app can be activated directly from its pin. Don't reveal Explorer's
+    // overflow for a record without a button. Chat clients need their account-specific callback.
+    return !icon.fromRecord || icon.packageFamily.empty() || MessengerOfProgram(icon.exe) != Messenger::None;
+}
+
 namespace {
 
 void CollectExtraMultiInstanceRecords(const Record& r, const tray::Record& value, const std::map<std::wstring, Program>& running,
@@ -682,7 +695,7 @@ void TrayModel::RunMetaJob(const std::vector<std::wstring>& exes)
     RebuildSnapshot(false);
 }
 
-void TrayModel::RebuildSnapshot(bool forceNotify)
+void TrayModel::RebuildSnapshot(bool forceNotify, std::optional<bool> shellAvailable)
 {
     std::lock_guard buildGuard(snapshotBuildMutex_);
     std::vector<HostIcon> hosted;
@@ -735,6 +748,11 @@ void TrayModel::RebuildSnapshot(bool forceNotify)
         changed = !snapshot_ || next.size() != snapshot_->size() || !std::equal(next.begin(), next.end(), snapshot_->begin(), tray_detail::SameTrayIcon);
         if (changed)
             snapshot_ = std::make_shared<const std::vector<TrayIcon>>(std::move(next));
+        // Loaded() must not expose the initial empty snapshot while the first scan is still merging.
+        if (shellAvailable) {
+            available_ = *shellAvailable;
+            loaded_ = true;
+        }
     }
     if ((changed || forceNotify) && notify_)
         PostMessageW(notify_, msg_, 0, 0);
@@ -786,7 +804,8 @@ void TrayModel::RunRefreshJob(WorkerState& ws, const tray::ShellSession& session
     for (size_t b = 0; b < buttons.size(); ++b) {
         TrayIcon t;
         t.tip = buttons[b].tip, t.promoted = buttons[b].promoted, t.index = buttons[b].index, t.recordId = buttons[b].recordId;
-        t.runtimeId = buttons[b].runtimeId, t.shell = session, t.matchMethod = tray::MethodName(buttons[b].method), t.fromRecord = !buttons[b].element;
+        t.runtimeId = buttons[b].runtimeId, t.shell = session, t.matchMethod = tray::MethodName(buttons[b].method),
+        t.fromRecord = buttons[b].method == tray::Method::Record;
         if (match[b] >= 0) {
             const tray_detail::Record& r = records[size_t(match[b])];
             t.exe = r.exe, t.packageFamily = !r.packageFamily.empty() ? r.packageFamily : ExtractPackageFamilyName(r.exe);
@@ -805,7 +824,7 @@ void TrayModel::RunRefreshJob(WorkerState& ws, const tray::ShellSession& session
         std::lock_guard g(mutex_);
         explorerChanged = !loaded_ || available != available_ || windowsOrder != windowsOrder_ || icons.size() != icons_.size() ||
                           !std::equal(icons.begin(), icons.end(), icons_.begin(), tray_detail::SameTrayIcon);
-        windowsOrder_ = std::move(windowsOrder), icons_ = std::move(icons), loaded_ = true, available_ = available;
+        windowsOrder_ = std::move(windowsOrder), icons_ = std::move(icons);
     }
     if (explorerChanged || session != lastReconcileSession_ || diagnostics.records != lastReconcileRecords_ || diagnostics.live != lastReconcileLive_) {
         lastReconcileSession_ = session, lastReconcileRecords_ = diagnostics.records, lastReconcileLive_ = diagnostics.live;
@@ -815,7 +834,7 @@ void TrayModel::RunRefreshJob(WorkerState& ws, const tray::ShellSession& session
     if (diagnostics.records > 0 && diagnostics.live == 0)
         LogShellTrayWindows();
     LogTrayRefresh(explorerChanged, buttons.size(), recognised, ordered, buttons, records, match, GetTickCount64() - findStart, readMs, available);
-    RebuildSnapshot(explorerChanged);
+    RebuildSnapshot(explorerChanged, available);
 }
 
 void TrayModel::Worker()
@@ -840,15 +859,8 @@ void TrayModel::Worker()
         if (!ws.uia) {
             if (!job.refresh)
                 PostMessageW(notify_, msg_, tray_detail::ShowOverflow(nullptr, stopEvent_) ? 2 : 3, 0);
-            else {
-                bool firstLoad = false;
-                {
-                    std::lock_guard g(mutex_);
-                    firstLoad = !loaded_, loaded_ = true, available_ = false;
-                }
-                if (firstLoad)
-                    RebuildSnapshot(true);
-            }
+            else if (!Loaded())
+                RebuildSnapshot(true, false);
             continue;
         }
         const ULONGLONG findStart = GetTickCount64();

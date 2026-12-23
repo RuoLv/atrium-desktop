@@ -1,3 +1,4 @@
+#include "ui/display_setup.h"
 #include "app_runtime.h"
 
 #include "app_launch.h"
@@ -214,6 +215,10 @@ void ConfigureMenuBarSources(MenuBar& bar)
             secondary->SetSysMon(usage);
     };
     bar.onSysMonSampled = [](const MenuBarSysMon& usage) {
+        if (g_app.control)
+            g_app.control->AddSystemSample(usage.cpu, usage.gpu, usage.ram);
+        if (g_app.widgets && g_app.menuBar && g_app.menuBar->Engines())
+            g_app.widgets->SetGpuPercent(usage.gpu);
         g_app.monitorHistory.RecordSystem(usage.cpu, usage.gpu, usage.ram);
         if (g_app.monitorCard)
             g_app.monitorCard->OnSample(MonitorCard::Mode::System);
@@ -271,6 +276,7 @@ void ConfigureMenuBar(MenuBar& bar)
         };
     };
     bar.onControl = control(ControlCenter::Panel::All);
+    bar.onBattery = control(ControlCenter::Panel::Battery);
     bar.onWifi = control(ControlCenter::Panel::Wifi);
     bar.onBluetooth = [&bar](RECT anchor, RECT strip) {
         TogglePanel(
@@ -294,11 +300,7 @@ void ConfigureMenuBar(MenuBar& bar)
         if (g_app.extras)
             g_app.extras->ToggleNowPlaying(anchor, strip);
     };
-    bar.onAtrium = [] {
-        if (g_app.widgets)
-            g_app.widgets->ClearAddTarget();
-        OpenSettings();
-    }; // as macOS's apple menu opens the system's settings
+    bar.onAtrium = [] { OpenSettings(); }; // as macOS's apple menu opens the system's settings
     bar.onApp = OpenKeptApp;
     bar.onAppReorder = [&bar](size_t from, size_t to) {
         if (!g_app.server || from >= bar.Apps().size() || to >= bar.Apps().size())
@@ -354,7 +356,8 @@ void ConfigureMenuBar(MenuBar& bar)
             *g_app.monitorCard, bar, [&] { g_app.monitorCard->Open(MonitorCard::Mode::Network, anchor, strip); },
             g_app.monitorCard->Visible() && g_app.monitorCard->CurrentMode() == MonitorCard::Mode::Network);
     };
-    bar.onSysMon = [&bar](RECT anchor, RECT strip) {
+    bar.onSysMon = [&bar](RECT anchor, RECT strip, int metric) {
+        (void)metric;
         if (!g_app.monitorCard)
             return;
         TogglePanel(
@@ -476,7 +479,9 @@ void SyncMenuBars(const Settings& settings, bool refresh)
 {
     if (!g_app.menuBar)
         return;
-    const std::vector<std::wstring> targets = ResolveMenuBarDisplays(settings.menuBar, CachedDisplays(), settings.dockDisplayMode, settings.dockDisplay);
+    std::vector<std::wstring> targets;
+    for (const DisplayInfo& d : DisplaysShowing(settings, CachedDisplays(), &DisplayView::menuBar))
+        targets.push_back(d.id);
     const MenuBarStyle style = ParseMenuBarStyle(settings.menuBarStyle);
     const bool on = settings.menuBar && !targets.empty();
 
@@ -523,6 +528,8 @@ void SyncMenuBars(const Settings& settings, bool refresh)
     if (!settings.spotlight)
         std::erase(items, L"spotlight");
     g_app.menuBar->Apply(on, style, items, settings.menuBarApps, settings.menuBarMonochrome, visibility, settings.menuBarAppsRunningOnly);
+    if (g_app.widgets)
+        g_app.widgets->SetMenuGpu(g_app.menuBar->Engines() != nullptr);
     if (!on && g_app.activeMenuBar == g_app.menuBar.get())
         g_app.activeMenuBar = nullptr;
 

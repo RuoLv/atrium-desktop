@@ -275,8 +275,7 @@ int MenuBar::ItemAt(POINT px) const
         return -1;
     for (size_t i = 0; i < items_.size(); ++i)
         if (x >= items_[i].left && x < items_[i].right) {
-            const auto& k = items_[i].key;
-            return (k == L"#battery" || k == L"#app-hole") ? -1 : int(i); // display-only entries
+            return items_[i].key == L"#app-hole" ? -1 : int(i);
         }
     return -1;
 }
@@ -885,6 +884,20 @@ void MenuBar::PaintNetSpeed(Canvas& c, const Item& it, D2D1_COLOR_F ink)
     }
 }
 
+// The value of the system entry at x (0 CPU, 1 GPU, 2 RAM).
+int MenuBar::MetricAt(const Item& it, float x) const
+{
+    float end = it.left + kPad - kGroupGap / 2;
+    for (const auto& [name, metric] : {std::pair{L"CPU", 0}, {L"GPU", 1}}) {
+        if (metric == 1 && sysMon_.gpu < 0)
+            continue;
+        end += std::ceil(TextWidth(name, false)) + kPairGap + it.text + kGroupGap;
+        if (x < end)
+            return metric;
+    }
+    return 2;
+}
+
 // Each name in the secondary ink, its value right-aligned in "100%".
 void MenuBar::PaintSysMon(Canvas& c, const Item& it, D2D1_COLOR_F ink)
 {
@@ -1153,6 +1166,18 @@ void MenuBar::SetQuota(const QuotaReading& quota)
         surface_.Invalidate();
 }
 
+// A pinned app acts like its tray icon when it has one.
+void MenuBar::PressApp(size_t slot, RECT anchor)
+{
+    if (const auto tray = TrayForSlot(slot); tray && onTrayClick) {
+        onTrayClick(*tray, anchor, false);
+        return;
+    }
+    const size_t appIdx = slot < appSlots_.size() ? appSlots_[slot].appIndex : slot;
+    if (appIdx < apps_.size() && onApp)
+        onApp(apps_[appIdx]);
+}
+
 // A right-hand entry: its panel opens below it.
 void MenuBar::Press(int index)
 {
@@ -1160,16 +1185,9 @@ void MenuBar::Press(int index)
         return;
     const std::wstring key = items_[size_t(index)].key;
     const RECT anchor = EntryRect(key);
-    if (key.starts_with(L"#app:")) { // its tray icon's click when it has one, as in the tray; else the app
-        const size_t slot = std::stoul(key.substr(5));
-        if (const auto tray = TrayForSlot(slot); tray && onTrayClick) {
-            onTrayClick(*tray, anchor, false);
-            return;
-        }
-        const size_t appIdx = slot < appSlots_.size() ? appSlots_[slot].appIndex : slot;
-        if (appIdx < apps_.size() && onApp)
-            onApp(apps_[appIdx]);
-    } else if (key == L"#atrium" && onAtrium)
+    if (key.starts_with(L"#app:"))
+        PressApp(std::stoul(key.substr(5)), anchor);
+    else if (key == L"#atrium" && onAtrium)
         onAtrium();
     else if (key == L"#settings" && onSettings)
         onSettings();
@@ -1193,8 +1211,10 @@ void MenuBar::Press(int index)
         onWeather(anchor, rect_);
     else if (key == L"#netspeed" && onNetSpeed)
         onNetSpeed(anchor, rect_);
+    else if (key == L"#battery" && onBattery)
+        onBattery(anchor, rect_);
     else if (key == L"#sysmon" && onSysMon)
-        onSysMon(anchor, rect_);
+        onSysMon(anchor, rect_, MetricAt(items_[size_t(index)], pressX_));
     else if (key == L"#quota" && onQuota)
         onQuota(anchor, rect_);
     else if (key == L"#ime" && onIme)

@@ -131,6 +131,12 @@ float ControlCenter::PageHeight(Page page) const
     }
     if (page == Page::Network)
         return kHeader + (network_.linked ? kNetBodyH : kNetEmptyH) + kFooter + design::kSpaceS;
+    if (page == Page::System)
+        return SystemHeight();
+    if (page == Page::Battery)
+        return BatteryHeight();
+    if (page == Page::Studio)
+        return StudioHeight();
     if (page == Page::Sound) {
         int outs = std::clamp(int(outputs_.size()), 1, kListRows), apps = std::clamp(int(apps_.size()), 1, kListRows);
         return kHeader + float(outs) * kRowH + kSection + float(apps) * kAppRowH + kFooter + design::kSpaceS;
@@ -209,6 +215,8 @@ void ControlCenter::Open(RECT anchor, RECT bar, Panel panel)
                         panel == Panel::Bluetooth ? Page::Bluetooth :
                         panel == Panel::Weather   ? Page::Weather :
                         panel == Panel::Network   ? Page::Network :
+                        panel == Panel::System    ? Page::System :
+                        panel == Panel::Battery   ? Page::Battery :
                                                     Page::Main;
     wifiOpen_.clear(), wifiKey_.clear(), wifiError_.clear();
     btOpen_.clear(), btFailed_.clear(), btError_.clear();
@@ -226,7 +234,7 @@ void ControlCenter::Open(RECT anchor, RECT bar, Panel panel)
         surface_.Hide(false); // finish any in-flight hide animation before showing at a new anchor
     if (onChanged)
         onChanged();
-    const bool needsRadios = panel != Panel::Weather && panel != Panel::Network;
+    const bool needsRadios = panel == Panel::All || panel == Panel::Wifi || panel == Panel::Bluetooth;
     if (needsRadios)
         Scan(panel == Panel::Wifi); // set scanning_ before Place() so the first Wi-Fi frame does not flash Refresh
     Place();
@@ -235,8 +243,21 @@ void ControlCenter::Open(RECT anchor, RECT bar, Panel panel)
         ReadModules();
         if (VpnPlaced())
             ReadVpns(); // the module's state, ready for its tile and its page
+        if (Placed(L"studio"))
+            ReadStudio();
         ReadAudio(true); // ready for the sound's page
         SetTimer(surface_.Hwnd(), kStatusTimer, 1500, nullptr);
+    }
+    if (panel == Panel::System) {
+        if (!usageReader_)
+            usageReader_ = std::make_unique<AppUsageReader>(surface_.Hwnd(), WM_CC_USAGE);
+        usage_ = {};
+        usageReader_->Start(int(std::lround(24 * surface_.Scale())), iconPack_, engines_);
+    }
+    if (panel == Panel::Battery) {
+        ReadBattery();
+        ReadModules({L"energysaver"});
+        SetTimer(surface_.Hwnd(), kStatusTimer, 5000, nullptr);
     }
     Log(alone_ ? L"control: opened on one page" : L"control: opened");
 }
@@ -260,6 +281,8 @@ void ControlCenter::Close(bool animate)
         return;
     }
     StopTimers();
+    if (usageReader_)
+        usageReader_->Stop();
     Typing(false);
     wifiKey_.clear(); // a password typed and not used is not kept
     BumpGenerations();
@@ -597,7 +620,7 @@ bool ControlCenter::ActivateUri(const std::wstring& id)
 
 void ControlCenter::Activate(const std::wstring& id)
 {
-    if (ActivateWifi(id) || ActivateBluetooth(id) || ActivateSubpage(id) || ActivateUri(id))
+    if (ActivateWifi(id) || ActivateBluetooth(id) || ActivateSubpage(id) || ActivateSystem(id) || ActivateStudio(id) || ActivateUri(id))
         return;
     if (id == L"wifi") {
         if (radios_.wifiPresent)
@@ -860,6 +883,9 @@ bool ControlCenter::HandleWorkerMessage(UINT m, WPARAM w)
     case WM_CC_BT_DONE: OnBluetoothDone(); return true;
     case WM_CC_VPN: OnVpns(); return true;
     case WM_CC_VPN_OP: OnVpnOp(); return true;
+    case WM_CC_BATTERY: OnBattery(); return true;
+    case WM_CC_USAGE: OnAppUsage(); return true;
+    case WM_CC_STUDIO: OnStudio(); return true;
     case WM_WIFI_LIST: OnWifiList(); return true;
     default: return false;
     }
@@ -973,6 +999,8 @@ bool ControlCenter::Message(UINT m, WPARAM w, LPARAM l, LRESULT& /*result*/)
             return OnAsync(m, w, l);
         if (onChanged)
             onChanged();
+        if (page_ == Page::Battery)
+            return ReadBattery(), true;
         ReadRadios(page_ == Page::Bluetooth);
         if (page_ == Page::Cast)
             ReadMode();

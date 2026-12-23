@@ -1,4 +1,5 @@
 #include "ui/stage_host.h"
+#include "ui/display_setup.h"
 
 #include "log.h"
 
@@ -148,10 +149,10 @@ void StageHost::SaveToDisk()
         Log(L"stage: could not write %s", path.c_str());
 }
 
-void StageHost::ApplyParamsToStage(StageManager& stage, bool onRight) const
+void StageHost::ApplyParamsToStage(StageManager& stage, bool onRight, BarEdge barEdge) const
 {
     stage.SetOnRight(onRight);
-    stage.SetBarEdge(barEdge_);
+    stage.SetBarEdge(barEdge);
     stage.SetAutoHide(autoHide_);
     stage.SetMinimizeToStrip(minimizeToStrip_);
     stage.SetDragMerge(dragMerge_);
@@ -180,12 +181,12 @@ void StageHost::ConfigureStage(StageManager& stage, const StageDisplayTarget& ta
     if (auto it = savedByDisplay_.find(target.id); it != savedByDisplay_.end()) {
         stage.LoadState(it->second);
         savedByDisplay_.erase(it);
-    } else if (legacyState_ && (displayMode_ == L"desktop" || target.monitor == legacyMonitor)) {
+    } else if (legacyState_ && target.monitor == legacyMonitor) {
         stage.LoadState(*legacyState_);
         legacyState_.reset();
     }
     stage.SetMonitor(target.monitor);
-    ApplyParamsToStage(stage, target.onRight);
+    ApplyParamsToStage(stage, target.onRight, target.barEdge);
     stage.SetSuspended(suspended_);
     stage.SetEnabled(enabled_);
 }
@@ -210,10 +211,7 @@ void StageHost::RetireStages(std::vector<std::unique_ptr<StageManager>>& retired
 
 void StageHost::ApplySettings(const Settings& s, const std::vector<DisplayInfo>& displays, bool suspended)
 {
-    displayMode_ = s.stageDisplayMode;
-    desktopDisplay_ = s.desktopDisplay;
-    onRight_ = s.stageOnRight;
-    outerEdge_ = s.stageOuterEdge;
+    settings_ = s;
     autoHide_ = s.stageAutoHide;
     minimizeToStrip_ = s.stageMinimize;
     dragMerge_ = s.stageDragMerge;
@@ -230,7 +228,7 @@ void StageHost::ApplySettings(const Settings& s, const std::vector<DisplayInfo>&
     if (suspended_) {
         const StageManager::BusyScope busy;
         for (const auto& stage : stages_) {
-            ApplyParamsToStage(*stage, stage->OnRight());
+            ApplyParamsToStage(*stage, stage->OnRight(), DisplayViewFor(s, stage->DisplayId(), false).edge);
             stage->SetSuspended(true);
             stage->SetEnabled(enabled_);
         }
@@ -249,6 +247,16 @@ void StageHost::ApplySettings(const Settings& s, const std::vector<DisplayInfo>&
     }
 }
 
+std::vector<StageDisplayTarget> StageHost::Targets(const std::vector<DisplayInfo>& displays) const
+{
+    std::vector<StageDisplayTarget> targets;
+    for (const DisplayInfo& d : DisplaysShowing(settings_, displays, &DisplayView::stage)) {
+        const DisplayView view = DisplayViewFor(settings_, d.id, d.primary);
+        targets.push_back({d.id, d.monitor, view.stageRight, view.edge});
+    }
+    return targets;
+}
+
 void StageHost::SyncDisplays(const std::vector<DisplayInfo>& displays, bool refresh)
 {
     if (suspended_)
@@ -260,8 +268,8 @@ void StageHost::SyncDisplays(const std::vector<DisplayInfo>& displays, bool refr
         return;
     }
     const StageManager::BusyScope busy;
-    const std::vector<StageDisplayTarget> targets = ResolveStageDisplayTargets(displays, displayMode_, desktopDisplay_, onRight_, outerEdge_);
-    const HMONITOR legacyMonitor = ResolveDisplay(displays, desktopDisplay_);
+    const std::vector<StageDisplayTarget> targets = Targets(displays);
+    const HMONITOR legacyMonitor = ResolveDisplay(displays, {});
     // stages_ stays whole until the swap below: SetMonitor and a new stage's setup pump messages, and a
     // minimize seen meanwhile (OwnsMinimize, from the genie's hook) walks it.
     std::vector<StageManager*> order; // the stages in the targets' order, kept or created
@@ -273,7 +281,7 @@ void StageHost::SyncDisplays(const std::vector<DisplayInfo>& displays, bool refr
         auto found = std::ranges::find_if(stages_, [&](const auto& s) { return s->DisplayId() == target.id; });
         if (found != stages_.end()) {
             StageManager& existing = **found;
-            ApplyParamsToStage(existing, target.onRight);
+            ApplyParamsToStage(existing, target.onRight, target.barEdge);
             existing.SetMonitor(target.monitor, refresh);
             existing.SetEnabled(enabled_);
             existing.SetSuspended(false);
@@ -306,7 +314,7 @@ void StageHost::SyncDisplays(const std::vector<DisplayInfo>& displays, bool refr
     RetireStages(retired);
     SyncHooks();
     if (topologyChanged && enabled_)
-        Log(L"stage: managing %zu display(s) (%s)", stages_.size(), displayMode_.c_str());
+        Log(L"stage: managing %zu display(s)", stages_.size());
 }
 
 void StageHost::RunDeferredSync()
@@ -317,14 +325,6 @@ void StageHost::RunDeferredSync()
     const DeferredSync sync = std::move(*deferredSync_);
     deferredSync_.reset();
     SyncDisplays(sync.displays, sync.refresh);
-}
-
-void StageHost::SetBarEdge(BarEdge edge)
-{
-    barEdge_ = edge;
-    const StageManager::BusyScope busy;
-    for (const auto& stage : stages_)
-        stage->SetBarEdge(edge);
 }
 
 bool StageHost::OwnsMinimize(HWND window) const { return OwnerStageForMinimize(window, WindowDisplayMonitor(window)) >= 0; }

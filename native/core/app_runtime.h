@@ -167,7 +167,6 @@ struct AppState {
     HANDLE guard = nullptr;                 // the guard process (EnsureGuard)
     bool winKeyStart = false, winNumbers = false; // what it watches
     bool widgetsOn = false;
-    std::wstring desktopDisplay; // effective setting, also available during display broadcasts
     std::vector<DisplayInfo> cachedDisplays;
     Settings userSettings;
     Settings displaySettings;

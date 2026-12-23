@@ -173,7 +173,7 @@ public sealed partial class MainWindow
             _stageLayer = new Canvas { Width = w, Height = h };
             ElementCompositionPreview.SetIsTranslationEnabled(_stageLayer, true);
             for (int i = 0; i < _stageStrip.Count; i++)
-                _stageLayer.Children.Add(StageCard(_stageStrip[i], StageBox(i, _stageStrip.Count, w, h)));
+                _stageLayer.Children.Add(StageCard(_stageStrip[i], StageBox(i, _stageStrip.Count, w, h), StageSide, (h - StageBarRoom) / 2));
             StageCanvas.Children.Add(_stageLayer);
             if (animate) StageAppear(_stageCenter, 0.96f);
             if (CurrentSettings.StageAutoHide)
@@ -294,10 +294,11 @@ public sealed partial class MainWindow
 
     // A set's card: its windows (the most recent in front, the others a step inwards and up) turned
     // in perspective, the side towards the middle away; the apps' icons at the outer lower corner.
-    private Grid StageCard(List<int> set, Rect box)
+    // ScreenStage uses the desktop's proportions when drawing the preview.
+    private Grid StageCard(List<int> set, Rect box, double side, double middle, bool live = true)
     {
         string key = StageKey(set);
-        double m = StageMargin, side = StageSide;
+        double m = StageMargin;
         var tilt = new Grid { Width = box.Width, Height = box.Height, Margin = new Thickness(m), IsHitTestVisible = false };
         // Turned by the compositor, off the UI thread; the card's hit area stays where it is.
         var turn = ElementCompositionPreview.GetElementVisual(tilt);
@@ -321,7 +322,7 @@ public sealed partial class MainWindow
             }
         }
         FrameworkElement? close = null;
-        if (CurrentSettings.StageCloseButton)
+        if (live && CurrentSettings.StageCloseButton)
         {
             const double CloseD = Design.ControlIconButtonSmall;
             close = StageCloseButton();
@@ -333,21 +334,22 @@ public sealed partial class MainWindow
             windows.Children.Add(close);
         }
         tilt.Children.Add(windows);
+        var (iconSize, overlap, outX, outY) = live ? (24.0, 5.0, 9.0, 11.0) : (18.2, 4.5, 3.4, 5.7);
         var icons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = -5,
+            Spacing = -overlap,
             FlowDirection = side > 0 ? FlowDirection.LeftToRight : FlowDirection.RightToLeft,
             HorizontalAlignment = side > 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(m - 9, 0, m - 9, m - 11),
+            Margin = new Thickness(m - outX, 0, m - outX, m - outY),
             IsHitTestVisible = false,
         };
-        foreach (int a in set.Take(3)) icons.Children.Add(Shadowed(StageIcon(a, 24), 24, 24, 5.5, 8, 0.32f, 2));
+        foreach (int a in set.Take(3)) icons.Children.Add(Shadowed(StageIcon(a, iconSize), iconSize, iconSize, iconSize * 0.23, 8, 0.32f, 2));
         // Seen from 340 DIP in front of the screen, as on the desktop (at the preview's scale), the eye
         // level with a point 0.45 of the way to the strip's middle: the cards above it lean down, those
         // below lean up.
-        double middle = (StageCanvas.Height - StageBarRoom) / 2, cy = box.Y + box.Height / 2;
+        double cy = box.Y + box.Height / 2;
         var card = new Grid
         {
             Width = box.Width + 2 * m,
@@ -363,6 +365,7 @@ public sealed partial class MainWindow
         card.Children.Add(icons);
         Canvas.SetLeft(card, box.X - m);
         Canvas.SetTop(card, box.Y - m);
+        if (!live) return card;
         ElementCompositionPreview.SetIsTranslationEnabled(card, true);
         void ShowClose(bool show)
         {
@@ -625,7 +628,7 @@ public sealed partial class MainWindow
             }
             else
             {
-                card = StageCard(_stageStrip[i], box);
+                card = StageCard(_stageStrip[i], box, StageSide, (h - StageBarRoom) / 2);
                 _stageLayer.Children.Add(card);
                 ElementCompositionPreview.GetElementVisual(card).Opacity = 0;
                 var added = card;

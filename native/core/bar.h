@@ -16,12 +16,14 @@
 // The render thread also draws the glass layer of Atrium's popups.
 #pragma once
 
+#include "ui/display_setup.h"
 #include "near_hover.h"
 #include "render/bar_painter.h"
 #include "render/capture_policy.h"
 #include "render/genie_renderer.h"
 #include "render/glass_panel.h"
 #include "settings.h"
+#include "shell/drop_paths.h"
 #include "shell/task_model.h"
 #include "shell/displays.h"
 #include "shell/taskbar_audio.h"
@@ -80,7 +82,7 @@ inline bool AreBarItemListsVisuallyEqual(const std::vector<TaskItem>& a, const s
 
 inline constexpr wchar_t kClockKey[] = L"#clock", kStartKey[] = L"#start", kNotifyKey[] = L"#notify", kTrayKey[] = L"#tray", kImeKey[] = L"#ime",
                          kStatusKey[] = L"#status", kMoreKey[] = L"#more", kDesktopKey[] = L"#desktop", kLaunchpadKey[] = L"#launchpad",
-                         kSpotlightKey[] = L"#spotlight", kMusicKey[] = L"#music", kStacksKey[] = L"#stacks";
+                         kSpotlightKey[] = L"#spotlight", kMusicKey[] = L"#music";
 
 // Bar entries and the clock start with '#'; app keys are AUMIDs or paths.
 inline bool IsEntry(const std::wstring& key) { return !key.empty() && key[0] == L'#'; }
@@ -407,6 +409,7 @@ private:
     D2D1_SIZE_F tooltipSize_{};
     float tooltipTailX_ = 0;
     Settings settings_;
+    DisplayView view_; // what this bar's display shows of it
     std::vector<TaskItem> items_;
     std::vector<TaskItem> allItems_; // unfiltered task model, shared by every display
     bool filterTasks_ = false;

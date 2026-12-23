@@ -188,7 +188,7 @@ public partial class App : Application
         ShowWindowAsync(other, IsIconic(other) ? 9 /* SW_RESTORE */ : 5 /* SW_SHOW */);
         SetForegroundWindow(other);
         if (PageFromArgs(Environment.GetCommandLineArgs()) is int page)
-            PostMessage(other, OpenPageMessage, (UIntPtr)page, IntPtr.Zero);
+            PostMessage(other, OpenPageMessage, (UIntPtr)page, WidgetTarget.FromArgs(Environment.GetCommandLineArgs()));
     }
 
     private static nint FindSettingsWindow()

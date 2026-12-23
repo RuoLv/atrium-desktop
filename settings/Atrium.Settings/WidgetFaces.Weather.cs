@@ -17,11 +17,12 @@ internal static partial class WidgetFaces
     private sealed record WeatherDay(string Label, int Code, double Lo, double Hi);
     private sealed record WeatherData(string City, double Temp, double Hi, double Lo, int Code, bool Day, WeatherHour[] Hours, WeatherDay[] Days);
 
-    private static string WeatherPath => System.IO.Path.Combine(CoreClient.DataDirectory, "weather.json");
+    // `own`: the id of a widget with a place of its own, which has its own forecast.
+    private static string WeatherPath(string own) => System.IO.Path.Combine(CoreClient.DataDirectory, own.Length > 0 ? $"weather-{own}.json" : "weather.json");
 
-    public static long WeatherStamp()
+    public static long WeatherStamp(string own)
     {
-        try { return File.Exists(WeatherPath) ? File.GetLastWriteTimeUtc(WeatherPath).Ticks : 0; }
+        try { return File.Exists(WeatherPath(own)) ? File.GetLastWriteTimeUtc(WeatherPath(own)).Ticks : 0; }
         catch (IOException) { return 0; }
     }
 
@@ -45,11 +46,11 @@ internal static partial class WidgetFaces
                string.Equals((string?)o["cacheCoords"] ?? "", location.WidgetLocationCoords, StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static int? CachedUtcOffsetSeconds(BarSettings? location)
+    internal static int? CachedUtcOffsetSeconds(string own, BarSettings? location)
     {
         try
         {
-            if (File.Exists(WeatherPath) && JsonNode.Parse(File.ReadAllText(WeatherPath)) is JsonObject o &&
+            if (File.Exists(WeatherPath(own)) && JsonNode.Parse(File.ReadAllText(WeatherPath(own))) is JsonObject o &&
                 WeatherCacheMatches(o, location) && o["utcOffsetSeconds"] != null)
             {
                 return (int)((double?)o["utcOffsetSeconds"] ?? 0);
@@ -62,11 +63,11 @@ internal static partial class WidgetFaces
         return null;
     }
 
-    private static WeatherData LoadWeather(BarSettings? location = null)
+    private static WeatherData LoadWeather(string own, BarSettings? location)
     {
         try
         {
-            if (File.Exists(WeatherPath) && JsonNode.Parse(File.ReadAllText(WeatherPath)) is JsonObject o &&
+            if (File.Exists(WeatherPath(own)) && JsonNode.Parse(File.ReadAllText(WeatherPath(own))) is JsonObject o &&
                 WeatherCacheMatches(o, location))
             {
                 var hours = (o["hours"] as JsonArray ?? []).OfType<JsonObject>()
@@ -127,9 +128,9 @@ internal static partial class WidgetFaces
     private static string Deg(double t) => Math.Round(t, MidpointRounding.AwayFromZero) + "°";
 
     // The full-colour face's sky (SkyFace): blue by day, navy by night, greyer under clouds, rain and fog.
-    private static LinearGradientBrush SkyBrush(BarSettings? location = null)
+    private static LinearGradientBrush SkyBrush(string own, BarSettings? location)
     {
-        var d = LoadWeather(location);
+        var d = LoadWeather(own, location);
         bool day = d.Day;
         var (top, bottom) = SkyOf(d.Code) switch
         {
@@ -144,10 +145,10 @@ internal static partial class WidgetFaces
         return brush;
     }
 
-    private static void Weather(Canvas c, string size, double w, double h, Pal p, string? overrideCity = null,
-                                BarSettings? location = null)
+    private static void Weather(Canvas c, string size, double w, double h, Pal p, string? overrideCity,
+                                string own, BarSettings? location)
     {
-        var d = LoadWeather(location);
+        var d = LoadWeather(own, location);
         Color text = p.Text, sub = p.Sub, faint = p.Track;
         var ink = p.Icon;
         bool dark = ink == Ink.Dark;

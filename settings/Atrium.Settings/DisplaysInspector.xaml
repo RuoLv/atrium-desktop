@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Atrium.Settings.DisplaysInspector"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Atrium.Settings">
+
+    <!-- The chosen display: each module on or off, and where it stands -->
+    <StackPanel Style="{StaticResource InspectorPageStyle}">
+        <StackPanel>
+            <Grid>
+                <TextBlock x:Name="DisplayTitle" Style="{StaticResource SectionStyle}" />
+                <Button Style="{StaticResource ResetButtonStyle}" Click="OnRestore" />
+            </Grid>
+            <local:ToggleTile x:Name="TaskbarSwitch" Flat="True" Title="Taskbar" SwitchName="Taskbar" Toggled="OnTaskbarToggled" />
+            <StackPanel x:Name="TaskbarOptions" Style="{StaticResource FlatRowStyle}">
+                <TextBlock Text="Position" Style="{StaticResource RowTitleStyle}" />
+                <local:SegmentTrack x:Name="EdgeTrack">
+                    <RadioButton GroupName="displayedge" Content="Bottom" Tag="bottom"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnEdgeChecked" />
+                    <RadioButton GroupName="displayedge" Content="Top" Tag="top"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnEdgeChecked" />
+                    <RadioButton GroupName="displayedge" Content="Left" Tag="left"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnEdgeChecked" />
+                    <RadioButton GroupName="displayedge" Content="Right" Tag="right"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnEdgeChecked" />
+                </local:SegmentTrack>
+            </StackPanel>
+        </StackPanel>
+        <StackPanel>
+            <local:ToggleTile x:Name="MenuBarSwitch" Flat="True" Title="Menu bar" SwitchName="Menu bar" Toggled="OnMenuBarToggled" />
+        </StackPanel>
+        <StackPanel>
+            <local:ToggleTile x:Name="SidebarSwitch" Flat="True" Title="Sidebar" SwitchName="Sidebar" Toggled="OnSidebarToggled" />
+            <StackPanel x:Name="SidebarOptions" Style="{StaticResource FlatRowStyle}">
+                <TextBlock Text="Position" Style="{StaticResource RowTitleStyle}" />
+                <local:SegmentTrack x:Name="SidebarTrack">
+                    <RadioButton GroupName="displaysidebar" Content="Left side" Tag="left"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnSidebarSideChecked" />
+                    <RadioButton GroupName="displaysidebar" Content="Right side" Tag="right"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnSidebarSideChecked" />
+                </local:SegmentTrack>
+            </StackPanel>
+        </StackPanel>
+        <StackPanel>
+            <local:ToggleTile x:Name="StageSwitch" Flat="True" Title="Stage Manager" SwitchName="Stage Manager" Toggled="OnStageToggled" />
+            <StackPanel x:Name="StageOptions" Style="{StaticResource FlatRowStyle}">
+                <TextBlock Text="Position" Style="{StaticResource RowTitleStyle}" />
+                <local:SegmentTrack x:Name="StageTrack">
+                    <RadioButton GroupName="displaystage" Content="Left side" Tag="left"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnStageSideChecked" />
+                    <RadioButton GroupName="displaystage" Content="Right side" Tag="right"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnStageSideChecked" />
+                </local:SegmentTrack>
+            </StackPanel>
+        </StackPanel>
+        <StackPanel>
+            <local:ToggleTile x:Name="WidgetsSwitch" Flat="True" Title="Widgets" SwitchName="Widgets" Toggled="OnWidgetsToggled" />
+            <StackPanel x:Name="WidgetsOptions" Style="{StaticResource FlatRowStyle}">
+                <TextBlock Text="Position" Style="{StaticResource RowTitleStyle}" />
+                <local:SegmentTrack x:Name="WidgetsTrack">
+                    <RadioButton GroupName="displaywidgets" Content="Left side" Tag="left"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnWidgetsSideChecked" />
+                    <RadioButton GroupName="displaywidgets" Content="Right side" Tag="right"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnWidgetsSideChecked" />
+                </local:SegmentTrack>
+            </StackPanel>
+        </StackPanel>
+        <!-- With more than one -->
+        <StackPanel x:Name="AllDisplays">
+            <TextBlock Text="All displays" Style="{StaticResource SectionStyle}" />
+            <local:ToggleTile x:Name="FollowSwitch" Flat="True" Title="Taskbar follows the pointer" SwitchName="Taskbar follows the pointer"
+                              Note="Rest the pointer at another display's edge to bring the taskbar there." Toggled="OnFollowToggled" />
+            <local:SliderTile x:Name="DelayTile" Flat="True" />
+            <StackPanel Style="{StaticResource FlatRowStyle}">
+                <TextBlock Text="Running apps" Style="{StaticResource RowTitleStyle}" />
+                <local:SegmentTrack x:Name="AppsTrack">
+                    <RadioButton GroupName="displayapps" Content="All apps" Tag="all"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnAppsChecked" />
+                    <RadioButton GroupName="displayapps" Content="Windows on this display" Tag="window"
+                                 Style="{StaticResource SegmentStyle}" Checked="OnAppsChecked" />
+                </local:SegmentTrack>
+            </StackPanel>
+            <local:ToggleTile x:Name="PrimaryRightSwitch" Flat="True" Title="Right side on primary only"
+                              SwitchName="Right side on primary only" Toggled="OnPrimaryRightToggled" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

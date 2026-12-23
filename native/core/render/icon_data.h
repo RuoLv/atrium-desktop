@@ -11,6 +11,8 @@ enum class Icon : uint8_t {
     AccessPoint,
     AppWindow,
     ArrowLeft,
+    Background,
+    BadgeCc,
     Ballpen,
     BellOff,
     Bell,
@@ -19,6 +21,7 @@ enum class Icon : uint8_t {
     BorderRadius,
     Calculator,
     Calendar,
+    CameraSpark,
     Camera,
     Check,
     ChevronDown,
@@ -87,6 +90,7 @@ enum class Icon : uint8_t {
     Trash,
     Typography,
     Usb,
+    UserScan,
     User,
     Video,
     Volume1,
@@ -122,6 +126,15 @@ inline constexpr float kAppWindow[] = {
 };
 inline constexpr float kArrowLeft[] = {
     0, 5, 12, 1, 19, 12, 0, 5, 12, 1, 11, 18, 0, 5, 12, 1, 11, 6,
+};
+inline constexpr float kBackground[] = {
+    0, 4, 8, 1, 8, 4, 0, 14, 4, 1, 4, 14, 0, 4, 20, 1, 20, 4, 0, 20, 10, 1, 10, 20, 0, 20, 16, 1, 16, 20,
+};
+inline constexpr float kBadgeCc[] = {
+    0, 3, 7, 2, 3, 5.895f, 3.895f, 5, 5, 5, 1, 19, 5, 2, 20.105f, 5, 21, 5.895f, 21, 7, 1, 21, 17, 2, 21, 18.105f, 20.105f, 19, 19, 19, 1, 5, 19,
+    2, 3.895f, 19, 3, 18.105f, 3, 17, 1, 3, 7, 0, 10, 10.5f, 2, 10, 9.672f, 9.328f, 9, 8.5f, 9, 2, 7.672f, 9, 7, 9.672f, 7, 10.5f, 1, 7, 13.5f,
+    2, 7, 14.328f, 7.672f, 15, 8.5f, 15, 2, 9.328f, 15, 10, 14.328f, 10, 13.5f, 0, 17, 10.5f, 2, 17, 9.672f, 16.328f, 9, 15.5f, 9,
+    2, 14.672f, 9, 14, 9.672f, 14, 10.5f, 1, 14, 13.5f, 2, 14, 14.328f, 14.672f, 15, 15.5f, 15, 2, 16.328f, 15, 17, 14.328f, 17, 13.5f,
 };
 inline constexpr float kBallpen[] = {
     0, 14, 6, 1, 21, 13, 1, 17, 17, 0, 5.828f, 18.172f, 2, 6.358f, 18.703f, 7.078f, 19.001f, 7.828f, 19.001f,
@@ -159,6 +172,13 @@ inline constexpr float kCalculator[] = {
 inline constexpr float kCalendar[] = {
     0, 4, 7, 2, 4, 5.895f, 4.895f, 5, 6, 5, 1, 18, 5, 2, 19.105f, 5, 20, 5.895f, 20, 7, 1, 20, 19, 2, 20, 20.105f, 19.105f, 21, 18, 21, 1, 6, 21,
     2, 4.895f, 21, 4, 20.105f, 4, 19, 1, 4, 7, 0, 16, 3, 1, 16, 7, 0, 8, 3, 1, 8, 7, 0, 4, 11, 1, 20, 11,
+};
+inline constexpr float kCameraSpark[] = {
+    0, 11.5f, 20, 1, 5, 20, 2, 3.895f, 20, 3, 19.105f, 3, 18, 1, 3, 9, 2, 3, 7.895f, 3.895f, 7, 5, 7, 1, 6, 7, 2, 7.105f, 7, 8, 6.105f, 8, 5,
+    2, 8, 4.448f, 8.448f, 4, 9, 4, 1, 15, 4, 2, 15.552f, 4, 16, 4.448f, 16, 5, 2, 16, 6.105f, 16.895f, 7, 18, 7, 1, 19, 7,
+    2, 20.105f, 7, 21, 7.895f, 21, 9, 1, 21, 12, 0, 9, 13, 2, 9, 14.657f, 10.343f, 16, 12, 16, 2, 13.657f, 16, 15, 14.657f, 15, 13,
+    2, 15, 11.343f, 13.657f, 10, 12, 10, 2, 10.343f, 10, 9, 11.343f, 9, 13, 0, 19, 22, 2, 19.344f, 20.508f, 20.508f, 19.344f, 22, 19,
+    2, 20.508f, 18.656f, 19.344f, 17.492f, 19, 16, 2, 18.656f, 17.492f, 17.492f, 18.656f, 16, 19, 2, 17.492f, 19.344f, 18.656f, 20.508f, 19, 22,
 };
 inline constexpr float kCamera[] = {
     0, 5, 7, 1, 6, 7, 2, 7.105f, 7, 8, 6.105f, 8, 5, 2, 8, 4.448f, 8.448f, 4, 9, 4, 1, 15, 4, 2, 15.552f, 4, 16, 4.448f, 16, 5,
@@ -510,6 +530,12 @@ inline constexpr float kUsb[] = {
     1, 18, 10, 1, 18, 8, 1, 16, 8, 1, 16, 10, 0, 6, 9, 2, 6, 9.552f, 6.448f, 10, 7, 10, 2, 7.552f, 10, 8, 9.552f, 8, 9, 2, 8, 8.448f, 7.552f, 8, 7, 8,
     2, 6.448f, 8, 6, 8.448f, 6, 9, 0, 10, 5.5f, 1, 14, 5.5f, 1, 12, 3, 1, 10, 5.5f,
 };
+inline constexpr float kUserScan[] = {
+    0, 10, 9, 2, 10, 10.105f, 10.895f, 11, 12, 11, 2, 13.105f, 11, 14, 10.105f, 14, 9, 2, 14, 7.895f, 13.105f, 7, 12, 7,
+    2, 10.895f, 7, 10, 7.895f, 10, 9, 0, 8, 16, 2, 8, 14.895f, 8.895f, 14, 10, 14, 1, 14, 14, 2, 15.105f, 14, 16, 14.895f, 16, 16, 0, 3, 7, 1, 3, 5,
+    2, 3, 3.895f, 3.895f, 3, 5, 3, 1, 7, 3, 0, 3, 17, 1, 3, 19, 2, 3, 20.105f, 3.895f, 21, 5, 21, 1, 7, 21, 0, 17, 3, 1, 19, 3,
+    2, 20.105f, 3, 21, 3.895f, 21, 5, 1, 21, 7, 0, 17, 21, 1, 19, 21, 2, 20.105f, 21, 21, 20.105f, 21, 19, 1, 21, 17,
+};
 inline constexpr float kUser[] = {
     0, 8, 7, 2, 8, 9.209f, 9.791f, 11, 12, 11, 2, 14.209f, 11, 16, 9.209f, 16, 7, 2, 16, 4.791f, 14.209f, 3, 12, 3, 2, 9.791f, 3, 8, 4.791f, 8, 7,
     0, 6, 21, 1, 6, 19, 2, 6, 16.791f, 7.791f, 15, 10, 15, 1, 14, 15, 2, 16.209f, 15, 18, 16.791f, 18, 19, 1, 18, 21,
@@ -581,6 +607,8 @@ inline constexpr IconShape kIconShapes[] = {
     {icon_data::kAccessPoint, false, 3.994f, 6.343f, 20, 17.657f},
     {icon_data::kAppWindow, false, 3, 5, 21, 19},
     {icon_data::kArrowLeft, false, 5, 6, 19, 18},
+    {icon_data::kBackground, false, 4, 4, 20, 20},
+    {icon_data::kBadgeCc, false, 3, 5, 21, 19},
     {icon_data::kBallpen, false, 4, 3, 21, 20},
     {icon_data::kBellOff, false, 3, 3, 21, 21},
     {icon_data::kBell, false, 4, 3, 20, 21},
@@ -589,6 +617,7 @@ inline constexpr IconShape kIconShapes[] = {
     {icon_data::kBorderRadius, false, 4, 4, 20, 20.01f},
     {icon_data::kCalculator, false, 4, 3, 20, 21},
     {icon_data::kCalendar, false, 4, 3, 20, 21},
+    {icon_data::kCameraSpark, false, 3, 4, 22, 22},
     {icon_data::kCamera, false, 3, 4, 21, 20},
     {icon_data::kCheck, false, 5, 7, 20, 17},
     {icon_data::kChevronDown, false, 6, 9, 18, 15},
@@ -657,6 +686,7 @@ inline constexpr IconShape kIconShapes[] = {
     {icon_data::kTrash, false, 4, 3, 20, 21},
     {icon_data::kTypography, false, 4, 4, 21, 20},
     {icon_data::kUsb, false, 6, 3, 18, 21},
+    {icon_data::kUserScan, false, 3, 3, 21, 21},
     {icon_data::kUser, false, 6, 3, 18, 21},
     {icon_data::kVideo, false, 3, 6, 21, 18},
     {icon_data::kVolume1, false, 3, 5.833f, 14.991f, 18.167f},

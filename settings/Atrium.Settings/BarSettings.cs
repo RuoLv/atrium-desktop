@@ -132,14 +132,15 @@ internal sealed partial class BarSettings
     public string QuotaToken { get; set; } = "";
     public string QuotaUser { get; set; } = "";
     public bool MenuBarAppsRunningOnly { get; set; } // on: a kept app only while it has a live tray icon; off: always shown as a shortcut
-    // The control centre's optional modules; kControlModules in native/core/control_rows.h. The switches, VPN (its own page), then the actions.
+    // The control centre's optional modules, in the order of kControlModules in native/core/control_rows.h.
     public static readonly string[] ControlModuleIds =
-        ["stage", "energysaver", "darkmode", "hotspot", "dnd", "airplane", "hideicons", "vpn", "screenshot", "record", "calculator", "settings"];
-    public static readonly string[] ControlActionIds = ["screenshot", "record", "calculator", "settings"];
+        ["stage", "energysaver", "darkmode", "hotspot", "dnd", "airplane", "hideicons", "vpn", "studio", "screenshot", "record", "livecaptions",
+            "calculator", "settings"];
+    public static readonly string[] ControlActionIds = ["screenshot", "record", "livecaptions", "calculator", "settings"];
     // The modules in rows (ControlRows.cs): "layout:id,id,…".
     public List<string> ControlRows { get; set; } = ["wide:stage"];
     public int ControlButtonSize { get; set; } = 56; // a round button's diameter, DIP (56, 64 or 72)
-    public string DockDisplayMode { get; set; } = "follow"; // primary | follow | fixed | all
+    public string DockDisplayMode { get; set; } = "follow"; // follow | all: the displays set to it (Displays)
     public double DockDisplayDelay { get; set; } = 450; // milliseconds at another display's bottom edge
     public string DockDisplay { get; set; } = "";
     public string DesktopDisplay { get; set; } = ""; // empty follows the system primary
@@ -283,6 +284,7 @@ internal sealed partial class BarSettings
         var copy = (BarSettings)MemberwiseClone();
         copy.Materials = [.. Materials];
         copy.Pins = Pins == null ? null : [.. Pins];
+        copy.Displays = Displays == null ? null : [.. Displays];
         copy.StageExcluded = [.. StageExcluded];
         copy.NowPlayingApps = [.. NowPlayingApps];
         copy.FolderStacks = [.. FolderStacks];
@@ -364,6 +366,7 @@ internal sealed partial class BarSettings
         TaskbarApps == o.TaskbarApps && TaskbarRightPrimaryOnly == o.TaskbarRightPrimaryOnly &&
         WindowsContextMenu == o.WindowsContextMenu && ClickWindowPicker == o.ClickWindowPicker && TaskbarAppVolume == o.TaskbarAppVolume &&
         TaskbarAppVolumeStep == o.TaskbarAppVolumeStep && TouchGestures == o.TouchGestures && NotifyPlacement == o.NotifyPlacement &&
+        (Displays ?? []).SequenceEqual(o.Displays ?? []) &&
         (Pins == o.Pins || (Pins != null && o.Pins != null && Pins.SequenceEqual(o.Pins)));
 
     public bool SameMaterial(BarSettings o) =>

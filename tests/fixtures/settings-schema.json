@@ -96,6 +96,7 @@
     "folderStackMax": {"type": "number", "default": 8, "min": 4, "max": 24},
     "folderStacks": {"type": "stringArray", "default": [], "maxCount": 32},
     "folderStackFiles": {"type": "stringArray", "default": [], "maxCount": 32},
+    "displays": {"type": "displays", "default": null, "optional": true, "maxCount": 32},
     "dockDisplayMode": {"type": "enum", "default": "follow", "values": ["primary", "follow", "fixed", "all"], "fallback": "follow"},
     "dockDisplayDelay": {"type": "number", "default": 450, "min": 100, "max": 2000},
     "dockDisplay": {"type": "string", "default": ""},

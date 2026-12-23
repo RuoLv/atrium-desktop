@@ -149,13 +149,15 @@ bool Bar::ResolveLayoutTarget(RelayoutTarget& out)
     if (!out.mon)
         return false;
     out.primary = (out.mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
-    filterTasks_ = FilterTasksOnDisplay(settings_.taskbarApps, out.primary);
-    items_ = TaskItemsForDisplay(allItems_, settings_.taskbarApps, out.primary, out.mon, GetAncestor(GetForegroundWindow(), GA_ROOTOWNER),
+    const auto shownOn = std::ranges::find(displays_, out.mon, &DisplayInfo::monitor);
+    view_ = DisplayViewFor(settings_, shownOn != displays_.end() ? shownOn->id : std::wstring{}, out.primary);
+    filterTasks_ = FilterTasksOnDisplay(view_.apps, out.primary);
+    items_ = TaskItemsForDisplay(allItems_, view_.apps, out.primary, out.mon, GetAncestor(GetForegroundWindow(), GA_ROOTOWNER),
                                  [](HWND window) { return MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST); });
     UINT dpiX = 96, dpiY = 96;
     GetDpiForMonitor(out.mon, MDT_EFFECTIVE_DPI, &dpiX, &dpiY);
     out.scale = float(dpiX) / 96.f;
-    out.edge = ParseBarEdge(settings_.barEdge);
+    out.edge = view_.edge;
     out.edgeChanged = hmonitor_ && out.edge != edge_;
     out.monitorChanged = hmonitor_ && (hmonitor_ != out.mon || !EqualRect(&monitor_, &out.mi.rcMonitor) || scale_ != out.scale || out.edgeChanged);
     if (out.edgeChanged) {
@@ -223,7 +225,7 @@ Bar::LayoutMetrics Bar::ComputeLayoutMetrics(const RelayoutTarget& target)
     const float s = target.scale;
     LayoutMetrics m;
     // Resolve per-display visibility without changing the user's individual switches.
-    const bool showRight = !st.taskbarRightPrimaryOnly || target.primary;
+    const bool showRight = view_.right;
     m.showClock = showRight && st.showClock;
     m.showTray = showRight && st.showTray;
     m.showIme = showRight && st.imeStatus;

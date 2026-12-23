@@ -122,7 +122,7 @@ void DesktopWidgets::DragSize(Widget& w, POINT screen)
     for (int c = std::max(0, w.downCol - 2); c <= w.downCol + 2; ++c) {
         if (!Fits(*display, c, w.row, size, &w))
             continue;
-        RECT r = WidgetDisplayCellRect(*display, c, w.row, size, onRight_);
+        RECT r = WidgetDisplayCellRect(*display, c, w.row, size);
         LONG off = std::abs(w.growLeft ? r.right - d.right : r.left - d.left);
         if (off <= best) {
             best = off;
@@ -353,7 +353,7 @@ void DesktopWidgets::FinishDrag(Widget& w)
     for (const auto& other : widgets_)
         if (other.get() != &w && other->displayActive && !other->overflowHidden)
             occupied.push_back({other->display, other->size, other->col, other->row});
-    const WidgetDropTarget drop = ResolveWidgetDropTarget(active, w.display, w.col, w.row, w.size, cur, releasePt, onRight_, occupied);
+    const WidgetDropTarget drop = ResolveWidgetDropTarget(active, w.display, w.col, w.row, w.size, cur, releasePt, occupied);
     const bool displayChanged = drop.display != w.display;
     w.display = drop.display;
     w.col = drop.col;
@@ -645,6 +645,13 @@ void DesktopWidgets::Activate(Widget& w)
             open = w.content.photo;
             kind = LaunchTargetKind::Folder;
         }
+        break;
+    case WidgetKind::WeatherCalendar:
+        // Its calendar is the right part, or the lower one.
+        if (float(w.size == WidgetSize::Large ? c.y : c.x) / s < kWidgetCell)
+            LaunchWeatherAsync();
+        else if (onCalendar)
+            onCalendar();
         break;
     case WidgetKind::Weather:
         // Windows' weather app, else its web page (off the UI thread).
@@ -1148,7 +1155,7 @@ void DesktopWidgets::Menu(Widget& w)
     if (!menu)
         return;
     constexpr int kSmall = 1, kMedium = 2, kLarge = 3, kRemove = 4, kFolder = 5, kNextPhoto = 6, kClearDone = 7, kAdd = 8, kCities = 9;
-    constexpr int kCut = 10, kCopy = 11, kPaste = 12, kSelectAll = 13;
+    constexpr int kCut = 10, kCopy = 11, kPaste = 12, kSelectAll = 13, kEdit = 14;
     std::vector<MenuEntry> entries;
     // The note being typed: its text's commands first. The menu takes the focus (and ends the typing),
     // so the caret and selection are kept for the command.
@@ -1170,20 +1177,13 @@ void DesktopWidgets::Menu(Widget& w)
     entries.push_back({});
     std::wstring unpin; // the added item under the pointer, for “remove from the box”
     KindMenu(w, entries, unpin);
+    entries.push_back({Tr(L"Edit Widget…"), kEdit});
     entries.push_back({Tr(L"Remove widget"), kRemove});
     entries.push_back({Tr(L"Add Widgets…"), kAdd});
     POINT p;
     GetCursorPos(&p);
     Widget* target = &w;
-    std::wstring display = w.display;
-    menu->Open(std::move(entries), p, MenuPlace::Below, [this, target, display, p, caret, anchor, unpin](int cmd) {
-        if (cmd == kAdd) {
-            addTargetDisplay_ = display;
-            addTargetWindow_ = nullptr;
-            if (onAddWidgets)
-                onAddWidgets();
-            return;
-        }
+    menu->Open(std::move(entries), p, MenuPlace::Below, [this, target, p, caret, anchor, unpin](int cmd) {
         if (!Has(target))
             return; // gone while the menu was open
         Widget& wd = *target;
@@ -1211,6 +1211,11 @@ void DesktopWidgets::Menu(Widget& w)
         case kMedium:
         case kLarge: Resize(wd, cmd == kSmall ? WidgetSize::Small : cmd == kMedium ? WidgetSize::Medium : WidgetSize::Large); break;
         case kFolder: PickFolder(wd); break;
+        case kAdd:
+        case kEdit:
+            if (onWidgetSettings)
+                onWidgetSettings(wd.content.id, cmd == kAdd);
+            break;
         case kCities: PickCity(wd, p); break;
         case kNextPhoto: LoadPhoto(wd, true); break;
         case kClearDone:

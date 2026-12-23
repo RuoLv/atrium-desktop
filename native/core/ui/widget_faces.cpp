@@ -374,18 +374,20 @@ void PaintCalendarLeft(Canvas& c, const WidgetWorld& w, const Pal& p, float left
            DWRITE_FONT_WEIGHT_NORMAL);
 }
 
-void PaintCalendarCompactMonth(Canvas& c, const SYSTEMTIME& now, const Pal& p, int first, int lead, int days, float gx, float gw, float fh)
+// `top`: where the month's name stands; a week is at most `maxRow` tall.
+void PaintCalendarCompactMonth(Canvas& c, const SYSTEMTIME& now, const Pal& p, int first, int lead, int days, float gx, float gw, float top, float fh,
+                               float maxRow)
 {
     // The month: weekday initials, the days, today in a red disc.
     const float cw = gw / 7;
-    c.Text(MonthName(now.wMonth), D2D1::RectF(gx + 4, kPad - 1, gx + gw, kPad + 17), design::kTypeBody, p.blue, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    float y = kPad + 20;
+    c.Text(MonthName(now.wMonth), D2D1::RectF(gx + 4, top - 1, gx + gw, top + 17), design::kTypeBody, p.blue, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    float y = top + 20;
     for (int i = 0; i < 7; ++i)
         c.Text(WeekShort((first + i) % 7), D2D1::RectF(gx + float(i) * cw, y, gx + float(i + 1) * cw, y + 14), design::kTypeCaption, p.sub,
                DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
     y += 16;
     const int rows = (lead + days + 6) / 7;
-    const float rh = std::min(17.f, (fh - kPad - y) / float(rows));
+    const float rh = std::min(maxRow, (fh - kPad - y) / float(rows));
     for (int d = 1; d <= days; ++d) {
         const int cell = lead + d - 1, row = cell / 7;
         const float x0 = gx + float(cell % 7) * cw, y0 = y + float(row) * rh, cx = x0 + cw / 2, cy = y0 + rh / 2;
@@ -404,8 +406,9 @@ void PaintCalendarCompactMonth(Canvas& c, const SYSTEMTIME& now, const Pal& p, i
 // The day: the weekday in red, the date large, the lunar date (a festival in
 // red); the medium one adds the month, the large one is the month with the
 // lunar day under every date.
-void PaintCalendarFace(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p, float fw, float fh)
+void PaintCalendarFace(Canvas& c, WidgetSize size, bool lunar, const WidgetWorld& world, const Pal& p, float fw, float fh)
 {
+    const WidgetWorld w{.now = world.now, .lunar = lunar ? world.lunar : nullptr};
     const SYSTEMTIME& now = w.now;
     const int first = FirstWeekday();
     const int lead = (Weekday(now.wYear, now.wMonth, 1) - first + 7) % 7, days = DaysIn(now.wYear, now.wMonth);
@@ -418,7 +421,28 @@ void PaintCalendarFace(Canvas& c, WidgetSize size, const WidgetWorld& w, const P
     if (size == WidgetSize::Small)
         return;
     const float gx = kPad + leftW + 6, gw = fw - kPad - gx;
-    PaintCalendarCompactMonth(c, now, p, first, lead, days, gx, gw, fh);
+    PaintCalendarCompactMonth(c, now, p, first, lead, days, gx, gw, kPad, fh, 17);
+}
+
+// The weather beside the month (medium), or over it with the next hours (large).
+void PaintWeatherCalendar(Canvas& c, WidgetSize size, bool lunar, const WidgetWorld& world, const Pal& p, float fw, float fh)
+{
+    const SYSTEMTIME& now = world.now;
+    const int first = FirstWeekday();
+    const int lead = (Weekday(now.wYear, now.wMonth, 1) - first + 7) % 7, days = DaysIn(now.wYear, now.wMonth);
+    if (size == WidgetSize::Large) {
+        PaintWeatherFace(c, WidgetSize::Medium, world, p, fw, kWidgetCell);
+        const float top = kWidgetCell + kWidgetGap, line = kWidgetCell + kWidgetGap / 2;
+        c.Line(kPad, line, fw - kPad, line, p.track);
+        PaintCalendarCompactMonth(c, now, p, first, lead, days, kPad, fw - 2 * kPad, top, fh, 22);
+        const WidgetWorld w{.now = now, .lunar = lunar ? world.lunar : nullptr};
+        c.Text(CalendarLargeHead(w, now), D2D1::RectF(fw / 2 - 40, top - 1, fw - kPad - 4, top + 17), design::kTypeFootnote, p.sub, DWRITE_FONT_WEIGHT_NORMAL,
+               2);
+        return;
+    }
+    PaintWeatherFace(c, WidgetSize::Small, world, p, kWidgetCell, fh);
+    const float gx = kPad + 126 + 6; // the medium calendar's month
+    PaintCalendarCompactMonth(c, now, p, first, lead, days, gx, fw - kPad - gx, kPad, fh, 17);
 }
 
 // Batteries: a ring round the computer, the level under it.
@@ -446,9 +470,9 @@ void PaintBattery(Canvas& c, const WidgetWorld& w, const Pal& p, float fw, float
     }
 }
 
-// The processor, the memory and the system disk: bars (small) or rings
-// (medium), green, orange from 70 %, red from 90 %.
-void PaintSystem(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p, float fw, float fh)
+// The gauges chosen (the processor, the graphics, the memory, a disk): bars (small; one alone a
+// ring) or rings (medium), green, orange from 70 %, red from 90 %.
+void PaintSystem(Canvas& c, WidgetSize size, const WidgetContent& content, const WidgetWorld& w, const Pal& p, float fw, float fh)
 {
     struct Gauge {
         const wchar_t* name;
@@ -458,14 +482,29 @@ void PaintSystem(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p,
     wchar_t mem[32];
     swprintf_s(mem, L"%.1f / %.0f GB", w.memoryGb, w.memoryTotalGb);
     const std::wstring disk = TrFormat(L"%.0f GB free", w.diskFreeGb);
-    const Gauge gauges[] = {{L"CPU", w.cpu, Tr(L"CPU")}, {Tr(L"Memory"), w.memory, mem}, {Tr(L"Disk"), w.disk, disk}};
+    const std::wstring diskName = content.drive.empty() ? std::wstring(Tr(L"Disk")) : TrFormat(L"Disk %s", content.drive.substr(0, 1).c_str());
+    std::vector<Gauge> gauges;
+    for (const std::wstring& m : WidgetMetrics(content.metrics))
+        gauges.push_back(m == L"cpu"    ? Gauge{L"CPU", w.cpu, Tr(L"CPU")} :
+                         m == L"gpu"    ? Gauge{L"GPU", w.gpu, Tr(L"Graphics")} :
+                         m == L"memory" ? Gauge{Tr(L"Memory"), w.memory, mem} :
+                                          Gauge{diskName.c_str(), w.disk, disk});
+    const int n = int(gauges.size());
+    const Theme t = WidgetTheme(p);
     auto colour = [&](float v) { return v >= 0.9f ? p.red : v >= 0.7f ? p.orange : p.green; };
-    auto pct = [](float v) { return std::to_wstring(int(std::lround(std::clamp(v, 0.f, 1.f) * 100))) + L"%"; };
+    auto pct = [](float v) { return v < 0 ? std::wstring(L"–") : std::to_wstring(int(std::lround(std::min(v, 1.f) * 100))) + L"%"; };
+    if (size == WidgetSize::Small && n == 1) { // as the battery's
+        const float cx = fw / 2, cy = fh / 2 - 12, rad = 44;
+        kit::Ring(c, t, D2D1::Point2F(cx, cy), rad, std::clamp(gauges[0].value, 0.f, 1.f), colour(gauges[0].value));
+        c.Text(pct(gauges[0].value), D2D1::RectF(cx - rad, cy - 14, cx + rad, cy + 14), design::kTypeTitle, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
+        c.Text(gauges[0].name, D2D1::RectF(0, cy + rad + 12, fw, cy + rad + 34), design::kTypeBody, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
+        return;
+    }
     if (size == WidgetSize::Small) {
         c.Text(Tr(L"System"), D2D1::RectF(kPad + 2, kPad - 2, fw - kPad, kPad + 16), design::kTypeBody, p.sub, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        const float rowH = (fh - 2 * kPad - 18) / 3;
-        for (int i = 0; i < 3; ++i) {
-            float y = kPad + 18 + rowH * float(i);
+        const float rowH = (fh - 2 * kPad - 18) / float(n);
+        for (int i = 0; i < n; ++i) {
+            float y = kPad + 18 + rowH * float(i) + (n == 2 ? 8.f : 0.f);
             c.Text(gauges[i].name, D2D1::RectF(kPad + 2, y + 2, fw / 2, y + 22), design::kTypeBody, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD);
             c.Text(pct(gauges[i].value), D2D1::RectF(fw / 2, y + 2, fw - kPad - 2, y + 22), design::kTypeBody, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 2);
             D2D1_RECT_F track = D2D1::RectF(kPad + 2, y + 26, fw - kPad - 2, y + 32);
@@ -476,12 +515,11 @@ void PaintSystem(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p,
         }
         return;
     }
-    const Theme t = WidgetTheme(p);
-    const float colW = (fw - 2 * kPad) / 3, rad = 34, cy = kPad + 6 + rad;
-    for (int i = 0; i < 3; ++i) {
+    const float colW = (fw - 2 * kPad) / float(n), rad = 34, cy = kPad + 6 + rad;
+    for (int i = 0; i < n; ++i) {
         float cx = kPad + colW * (float(i) + 0.5f), v = std::clamp(gauges[i].value, 0.f, 1.f);
         kit::Ring(c, t, D2D1::Point2F(cx, cy), rad, v, colour(v));
-        c.Text(pct(v), D2D1::RectF(cx - rad, cy - 12, cx + rad, cy + 12), design::kTypeHeadline, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
+        c.Text(pct(gauges[i].value), D2D1::RectF(cx - rad, cy - 12, cx + rad, cy + 12), design::kTypeHeadline, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 1);
         c.Text(gauges[i].name, D2D1::RectF(cx - colW / 2, cy + rad + 8, cx + colW / 2, cy + rad + 26), design::kTypeBody, p.text, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                1);
         c.Text(gauges[i].detail, D2D1::RectF(cx - colW / 2, cy + rad + 26, cx + colW / 2, cy + rad + 42), design::kTypeCaption, p.sub,
@@ -489,8 +527,6 @@ void PaintSystem(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p,
     }
 }
 
-// Bluetooth devices' batteries (macOS's Batteries widget): small, four rings, each the device's
-// symbol over its level; medium, four rows of symbol, name, bar and level. Red at 20 % or less.
 Icon BluetoothIcon(BluetoothKind k)
 {
     switch (k) {
@@ -504,6 +540,8 @@ Icon BluetoothIcon(BluetoothKind k)
     }
 }
 
+// Bluetooth devices' batteries (macOS's Batteries widget): small, four rings, each the device's
+// symbol over its level; medium, four rows of symbol, name, bar and level. Red at 20 % or less.
 void PaintBluetooth(Canvas& c, WidgetSize size, const WidgetWorld& w, const Pal& p, float fw, float fh)
 {
     const Theme t = WidgetTheme(p);
@@ -829,10 +867,16 @@ float ReminderScrollMax(const WidgetContent& content, WidgetSize size)
     return std::max(0.f, float(content.items.size() + 1) * kReminderRow - (WidgetHeight(size) - kReminderTop - kReminderBottom));
 }
 
+std::vector<std::wstring> WidgetMetrics(const std::vector<std::wstring>& chosen)
+{
+    return chosen.empty() ? std::vector<std::wstring>{L"cpu", L"memory", L"disk"} : chosen;
+}
+
 bool WidgetSupports(WidgetKind kind, WidgetSize size)
 {
     switch (kind) {
     case WidgetKind::Battery: return size == WidgetSize::Small;
+    case WidgetKind::WeatherCalendar: return size != WidgetSize::Small;
     case WidgetKind::Music: return size != WidgetSize::Large;
     case WidgetKind::DeskFiles: return size != WidgetSize::Small; // a box of files wants room: medium or large only
     case WidgetKind::Bluetooth:
@@ -869,13 +913,14 @@ void PaintWidget(Canvas& c, WidgetKind kind, WidgetSize size, WidgetMaterial mat
     switch (kind) {
     case WidgetKind::Clock: PaintClock(c, size, content, world, p, fw, fh); break;
     case WidgetKind::Digital: PaintDigital(c, size, content, world, p, fw, fh); break;
-    case WidgetKind::Calendar: PaintCalendarFace(c, size, world, p, fw, fh); break;
+    case WidgetKind::Calendar: PaintCalendarFace(c, size, content.lunar, world, p, fw, fh); break;
     case WidgetKind::Battery: PaintBattery(c, world, p, fw, fh); break;
-    case WidgetKind::System: PaintSystem(c, size, world, p, fw, fh); break;
+    case WidgetKind::System: PaintSystem(c, size, content, world, p, fw, fh); break;
     case WidgetKind::Notes: PaintNotes(c, content, p, fw, fh, hits); break;
     case WidgetKind::Reminders: PaintReminders(c, content, p, fw, fh, hits); break;
     case WidgetKind::Photos: PaintPhotos(c, content, p, fw, fh); break;
     case WidgetKind::Weather: PaintWeatherFace(c, size, world, p, fw, fh); break;
+    case WidgetKind::WeatherCalendar: PaintWeatherCalendar(c, size, content.lunar, world, p, fw, fh); break;
     case WidgetKind::Bluetooth: PaintBluetooth(c, size, world, p, fw, fh); break;
     case WidgetKind::Network: PaintNetworkFace(c, size, world, p, fw, fh); break;
     case WidgetKind::Music: PaintMusicFace(c, size, world, p, fw, fh, hits); break;

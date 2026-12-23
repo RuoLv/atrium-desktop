@@ -8,6 +8,7 @@
 #include "crash_dump.h"
 #include "log.h"
 #include "settings.h"
+#include "shell/drop_paths.h"
 #include "shell/shell_taskbar.h"
 #include "render/capture.h"
 #include "render/glass_renderer.h"
@@ -108,22 +109,25 @@ void Bar::ReapplyOwnCaptureExclusion()
 }
 
 // OLE drop target on the input window: files dragged over an app bring it to
-// the front after a moment; dropping opens them with that app.
+// the front after a moment; dropping opens them with that app. A folder dropped
+// anywhere else on the bar joins the folder stacks (kStacksKey).
 struct BarDropTarget : winrt::implements<BarDropTarget, IDropTarget> {
     Bar* bar;
-    bool files = false;
+    std::vector<std::wstring> paths;
+    bool folder = false;
     explicit BarDropTarget(Bar* b) : bar(b) {}
 
     DWORD Effect(POINTL pt)
     {
-        std::wstring key = bar->FileDragOver(POINT{pt.x, pt.y});
-        return files && !key.empty() && bar->canOpenFiles && bar->canOpenFiles(key) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+        const std::wstring key = bar->FileDragOver(POINT{pt.x, pt.y});
+        const bool takes = key == kStacksKey ? folder : !paths.empty() && !key.empty() && bar->canOpenFiles && bar->canOpenFiles(key);
+        return takes ? DROPEFFECT_COPY : DROPEFFECT_NONE;
     }
 
     HRESULT __stdcall DragEnter(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override
     {
-        FORMATETC fe{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-        files = data && data->QueryGetData(&fe) == S_OK;
+        paths = DropPaths(data);
+        folder = std::ranges::any_of(paths, IsFolderPath);
         *effect = Effect(pt);
         return S_OK;
     }
@@ -140,34 +144,12 @@ struct BarDropTarget : winrt::implements<BarDropTarget, IDropTarget> {
         return S_OK;
     }
 
-    HRESULT __stdcall Drop(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override
+    HRESULT __stdcall Drop(IDataObject*, DWORD, POINTL pt, DWORD* effect) override
     {
         *effect = Effect(pt);
-        std::wstring key = bar->fileHoverKey_;
+        const std::wstring key = bar->fileHoverKey_;
         bar->FileDragLeave();
-        if (*effect == DROPEFFECT_NONE || !data)
-            return S_OK;
-        FORMATETC fe{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-        STGMEDIUM sm{};
-        if (FAILED(data->GetData(&fe, &sm)))
-            return S_OK;
-        std::vector<std::wstring> paths;
-        if (auto* drop = static_cast<HDROP>(GlobalLock(sm.hGlobal))) {
-            UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
-            for (UINT i = 0; i < count && i < 64; ++i) {
-                if (const UINT len = DragQueryFileW(drop, i, nullptr, 0); len > 0) {
-                    std::wstring p(len + 1, L'\0');
-                    const UINT copied = DragQueryFileW(drop, i, p.data(), UINT(p.size()));
-                    if (copied > 0) {
-                        p.resize(copied);
-                        paths.push_back(std::move(p));
-                    }
-                }
-            }
-            GlobalUnlock(sm.hGlobal);
-        }
-        ReleaseStgMedium(&sm);
-        if (!paths.empty() && bar->onDropFiles)
+        if (*effect != DROPEFFECT_NONE && bar->onDropFiles)
             bar->onDropFiles(key, paths);
         return S_OK;
     }
@@ -399,7 +381,11 @@ void Bar::UpdateAppBar(HMONITOR monitor, RECT bounds, int reserve, bool reRegist
                 granted.top, granted.right, granted.bottom, res.want.left, res.want.top, res.want.right, res.want.bottom, mi.rcMonitor.left, mi.rcMonitor.top,
                 mi.rcMonitor.right, mi.rcMonitor.bottom, mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom);
         }
-        Log(L"bar: keeps %d px of the screen's %s edge (always shown)", appBar_.Reserved(), settings_.barEdge.c_str());
+        Log(L"bar: keeps %d px of the screen's %s edge (always shown)", appBar_.Reserved(),
+            edge_ == BarEdge::Top   ? L"top" :
+            edge_ == BarEdge::Left  ? L"left" :
+            edge_ == BarEdge::Right ? L"right" :
+                                      L"bottom");
     }
 }
 
@@ -493,7 +479,8 @@ void Bar::WatchDisplays()
     }
     // The pointer must stay at the actual edge; screen crossings do not summon the Dock.
     if (target == displays_.end() || monitor == hmonitor_ ||
-        !AtDisplayEdge(edge_, point, target->bounds, FollowEdgeMargin(summonMonitor_ == monitor, RemoteVisible(), destScale))) {
+        !AtDisplayEdge(DisplayViewFor(settings_, target->id, target->primary).edge, point, target->bounds,
+                       FollowEdgeMargin(summonMonitor_ == monitor, RemoteVisible(), destScale))) {
         summonMonitor_ = nullptr;
         return;
     }
@@ -747,7 +734,7 @@ void Bar::QueueWindowMove(HWND hwnd)
 
 void Bar::HandleStackingEvent(DWORD event)
 {
-    if (settings_.taskbarApps != L"all") {
+    if (view_.apps != L"all") {
         if (!layoutPending_) {
             layoutPending_ = true;
             PostMessageW(input_, WM_BAR_LAYOUT, 0, 0);

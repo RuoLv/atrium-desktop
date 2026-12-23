@@ -6,6 +6,7 @@
 #include "app_launch.h"
 #include "app_runtime.h"
 #include "crash_dump.h"
+#include "ui/display_setup.h"
 #include "host_messages.h"
 #include "launch_args.h"
 #include "localization.h"
@@ -121,6 +122,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     CreateHostWindow(instance);
 
     Settings settings = LoadSettings();
+    const bool convertDisplays = !settings.displays;
+    ConvertDisplaySettings(settings, ConnectedDisplays());
     SetLanguage(settings.language);
     std::thread startupThread = StartLogonUpdate(settings);
     if (!settings.pins) {
@@ -133,6 +136,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         Log(L"core: remote-control mode on: Atrium shows in every capture, the glass shows the wallpaper");
 
     InitializeSubsystems(instance, settings);
+    if (convertDisplays)
+        g_app.server->Modify([&](Settings& s) {
+            s.displays = settings.displays;
+            s.dockDisplayMode = settings.dockDisplayMode;
+        });
     AddTrayIcon();
     UpdateStatus();
     g_app.brightnessNotify = RegisterPowerSettingNotification(g_app.host, &kBrightnessSetting, DEVICE_NOTIFY_WINDOW_HANDLE);

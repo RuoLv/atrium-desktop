@@ -164,10 +164,37 @@ bool HasChevronAncestor(IUIAutomationTreeWalker* walker, IUIAutomationElement* e
     return false;
 }
 
+// Before the first overflow open, Win11 can expose the chevron and IME as
+// identical siblings. Compare against Explorer's own localized automation name.
+std::wstring ChevronAutomationName()
+{
+    wchar_t windows[MAX_PATH]{}, name[256]{};
+    const UINT length = GetWindowsDirectoryW(windows, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+        return {};
+    const std::wstring resource = L"@{" + std::wstring(windows, length) +
+                                  L"\\SystemApps\\MicrosoftWindows.Client.Core_cw5n1h2txyewy\\resources.pri"
+                                  L"?ms-resource://MicrosoftWindows.Client.Core/SystemTray/Resources/AutomationName_ChevronButton}";
+    return SUCCEEDED(SHLoadIndirectString(resource.c_str(), name, ARRAYSIZE(name), nullptr)) ? name : L"";
+}
+
+bool HasChevronName(IUIAutomationElement* element)
+{
+    static const auto kChevron = ChevronAutomationName();
+    if (kChevron.empty())
+        return false;
+    BSTR name = nullptr;
+    element->get_CurrentName(&name);
+    const bool match = name && _wcsicmp(name, kChevron.c_str()) == 0;
+    SysFreeString(name);
+    return match;
+}
+
 const wchar_t* ChevronReasonName(tray::OverflowChevronReason reason)
 {
     switch (reason) {
     case tray::OverflowChevronReason::ChevronAncestor: return L"chevron-ancestor";
+    case tray::OverflowChevronReason::ChevronName: return L"chevron-name";
     case tray::OverflowChevronReason::BeforeAnchor: return L"before-anchor";
     case tray::OverflowChevronReason::FirstWithoutAnchor: return L"first-without-anchor";
     case tray::OverflowChevronReason::None: return L"none";
@@ -194,6 +221,7 @@ winrt::com_ptr<IUIAutomationElement> FindOverflowChevron(IUIAutomation* uia, HWN
     elements->get_Length(&count);
     std::vector<winrt::com_ptr<IUIAutomationElement>> buttonElements;
     std::vector<tray::OverflowButtonCandidate> candidates;
+    const bool hasOverflowWindow = FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr) != nullptr;
     buttonElements.reserve(static_cast<size_t>(std::max(0, count)));
     candidates.reserve(static_cast<size_t>(std::max(0, count)));
     for (int i = 0; i < count; ++i) {
@@ -209,12 +237,13 @@ winrt::com_ptr<IUIAutomationElement> FindOverflowChevron(IUIAutomation* uia, HWN
         cand.isSystemTrayNormal = id && cls && wcscmp(id, L"SystemTrayIcon") == 0 && wcscmp(cls, L"SystemTray.NormalButton") == 0;
         if (cand.isSystemTrayNormal && rawWalker)
             cand.hasChevronAncestor = HasChevronAncestor(rawWalker.get(), element.get());
+        if (cand.isSystemTrayNormal && !hasOverflowWindow && !cand.hasChevronAncestor)
+            cand.hasChevronName = HasChevronName(element.get());
         SysFreeString(id);
         SysFreeString(cls);
         buttonElements.push_back(std::move(element));
         candidates.push_back(cand);
     }
-    const bool hasOverflowWindow = FindWindowW(L"TopLevelWindowForOverflowXamlIsland", nullptr) != nullptr;
     const tray::OverflowChevronSelection sel = tray::SelectOverflowChevron(candidates, hasOverflowWindow);
     if (sel.index < 0 || sel.index >= static_cast<int>(buttonElements.size())) {
         Log(L"tray: overflow chevron ambiguous anchor=%d before=%d after=%d chevron=%d overflowWindow=%d", sel.anchor, sel.before, sel.after,

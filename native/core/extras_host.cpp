@@ -497,10 +497,9 @@ void ExtrasHost::ApplySidebar(const Settings& s, float radius)
         sidebarHook_ = KeyboardHook::Instance().Add(&ExtrasHost::SidebarKey, this);
     else if (sidebarKeys_ == 0 && sidebarHook_ > 0)
         KeyboardHook::Instance().Remove(std::exchange(sidebarHook_, 0));
-    const bool onLeft = s.stageManager ? s.stageOnRight : s.sidebarOnLeft;
     Sidebar::Options o;
     o.enabled = s.sidebar;
-    o.onLeft = onLeft;
+    o.onLeftAt = sidebarOnLeft;
     o.remoteVisible = s.remoteVisible;
     o.sections = {s.sidebarClipboard, s.sidebarRecent, s.sidebarShelf};
     o.atriumClipboard = s.sidebarClipboardSource == L"atrium";
@@ -547,14 +546,17 @@ void ExtrasHost::ToggleSidebar()
     POINT pt{};
     GetCursorPos(&pt);
     MONITORINFO mi{sizeof(mi)};
-    GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi);
+    const HMONITOR monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+    GetMonitorInfoW(monitor, &mi);
     if (!sidebar_.Visible()) {
+        if (!sidebarOnLeft(monitor))
+            return;
         launchpad_.Close(false);
         spotlight_.Close();
         card_.Close();
         stacks_.Close();
     }
-    sidebar_.Toggle(clearOfBars(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), mi.rcWork), GetForegroundWindow());
+    sidebar_.Toggle(clearOfBars(monitor, mi.rcWork), GetForegroundWindow());
     if (onPanelsChanged)
         onPanelsChanged();
 }

@@ -45,6 +45,8 @@ struct DesktopWidgets::Widget {
     double shelfPendingMs = 0;
     int shelfEdge = 0;       // ShelfDragEdge where the pointer rests, and since when
     double shelfEdgeMs = 0;
+    std::unique_ptr<WeatherSource> weather; // its own place's forecast (content.location); none: the shared one
+    Weather forecast;                       // its latest
     ULONGLONG photoAt = 0;       // when the photo was last changed
     unsigned photoGen = 0;       // the photo being read
     struct ShadowCache {
@@ -65,7 +67,6 @@ inline constexpr UINT_PTR kShelfDragTimer = 8;
 inline constexpr double kShelfRestMs = 180, kShelfEdgeMs = 450; // as Launchpad's: neighbours slide aside, a page turns
 inline constexpr UINT kCaretMs = 530, kSaveMs = 800;
 inline constexpr UINT kSafetyNormalMs = 3000, kSafetyShowDesktopMs = 250, kFollowupFirstMs = 40, kFollowupSecondMs = 140;
-inline constexpr ULONGLONG kPhotoMs = 10 * 60 * 1000; // a new photo every ten minutes
 inline constexpr size_t kMaxNoteText = 8192, kMaxReminderText = 512, kMaxShelfPins = 200;
 inline constexpr const wchar_t* kHostClass = L"AtriumWidgetsHost";
 inline constexpr UINT WM_WIDGET_REMOVE = WM_APP + 1;    // lParam Widget*: removed once its own message is done
@@ -76,6 +77,8 @@ inline constexpr UINT WM_WIDGET_BLUETOOTH = WM_APP + 5; // the Bluetooth batteri
 inline constexpr UINT WM_WIDGET_MEDIA = WM_APP + 6;     // lParam: a MediaSnapshot (TakePosted), the music widget's session
 inline constexpr UINT WM_WIDGET_SHELF = WM_APP + 7;     // the desktop's items changed (DesktopShelf::Latest)
 inline constexpr UINT WM_WIDGET_BEAT = WM_APP + 8;      // the music came back after a quiet: the bars move again
+
+inline constexpr UINT WM_WIDGET_GPU = WM_APP + 9;       // wParam: the graphics load, percent + 1 (0: no counters)
 
 struct PhotoRead {
     void* widget;
@@ -88,6 +91,10 @@ const wchar_t* NameOf(WidgetKind kind);
 bool ParseKind(const std::wstring& name, WidgetKind& kind);
 std::wstring ClampText(std::wstring text, size_t max);
 std::wstring LocalCity();
+std::wstring NewWidgetId();
+std::wstring OwnWeatherPath(const std::wstring& id); // the forecast kept for a widget with its own place
+bool ReadWidgetOptions(const std::wstring& text, WidgetContent& content); // the options of `text` replace the widget's; its "id" is left to the caller
+std::wstring WidgetOptionText(const std::wstring& text, const wchar_t* key); // "id", "display": what the options are for
 
 inline const wchar_t* SizeName(WidgetSize s) { return s == WidgetSize::Small ? L"small" : s == WidgetSize::Medium ? L"medium" : L"large"; }
 inline WidgetSize ParseSize(const std::wstring& s) { return s == L"large" ? WidgetSize::Large : s == L"medium" ? WidgetSize::Medium : WidgetSize::Small; }

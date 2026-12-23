@@ -107,6 +107,16 @@ bool SameAppItem(const TaskItem& t, const PinnedApp& pin, const std::wstring& ke
                                                             aumid.find(L"qqdesktop") != std::wstring::npos || aumid.find(L"qqnt") != std::wstring::npos)));
 }
 
+bool LaunchNoticeUri(const std::wstring& uri)
+{
+    LaunchRequest req;
+    req.target = uri;
+    req.verb = L"open";
+    req.kind = LaunchTargetKind::Uri;
+    req.privilege = LaunchPrivilege::ShellDefault;
+    return ShellLaunch(req).outcome == LaunchOutcome::Succeeded;
+}
+
 bool LaunchNoticeApp(const std::wstring& aumid)
 {
     AllowSetForegroundWindow(ASFW_ANY);
@@ -154,12 +164,14 @@ bool TrayIconMatchesNotice(const TrayIcon& icon, const Notice& n)
     });
 }
 
-bool ShouldOpenSystemNotificationCenter(std::wstring_view source, std::wstring_view appId)
+bool IsSystemNotice(std::wstring_view source, std::wstring_view appId)
 {
     if (source != L"windows" || appId.empty())
         return false;
     const std::wstring folded = FoldCase(std::wstring(appId));
-    return folded.find(L"screensketch") != std::wstring::npos || folded.find(L"screenclippinghost") != std::wstring::npos;
+    // SystemToast IDs name Windows notification sources, not launchable AppsFolder entries.
+    return folded.starts_with(L"windows.systemtoast.") || folded.find(L"screensketch") != std::wstring::npos ||
+           folded.find(L"screenclippinghost") != std::wstring::npos;
 }
 
 bool NoticeMatchesExecutable(std::wstring_view foldedAppId, const std::wstring& exe)
@@ -189,8 +201,8 @@ bool NoticeMatchesExecutable(std::wstring_view foldedAppId, const std::wstring& 
 
 NoticeAppRoute ChooseNoticeAppRoute(const NoticeAppRouteInput& in, std::wstring_view foldedAppId)
 {
-    if (in.openSystemNotificationCenter)
-        return NoticeAppRoute::OpenSystemNotificationCenter;
+    if (in.systemNotice)
+        return foldedAppId == L"windows.systemtoast.startupapp" ? NoticeAppRoute::OpenStartupApps : NoticeAppRoute::OpenSystemNotificationCenter;
     if (in.hasMatchingTitleWindow)
         return NoticeAppRoute::ActivateTitleWindow;
     if (in.isWeChatChat)
@@ -264,14 +276,8 @@ bool RunNoticeAction(const NoticeActionEnv& env, const Notice& n)
 {
     if (n.action == L"settings:updates")
         return env.openSettings ? (env.openSettings(L"about"), true) : true;
-    if (n.action.starts_with(L"uri:")) {
-        LaunchRequest req;
-        req.target = n.action.substr(4);
-        req.verb = L"open";
-        req.kind = LaunchTargetKind::Uri;
-        req.privilege = LaunchPrivilege::ShellDefault;
-        return ShellLaunch(req).outcome == LaunchOutcome::Succeeded;
-    }
+    if (n.action.starts_with(L"uri:"))
+        return LaunchNoticeUri(n.action.substr(4));
     if (!n.action.starts_with(L"app:"))
         return n.source != L"windows";
 
@@ -287,10 +293,14 @@ bool RunNoticeAction(const NoticeActionEnv& env, const Notice& n)
     const auto [appTaskKey, titleHwnd] = !exactTarget.first.empty() ? exactTarget :
                                          allowPidFallback           ? FindAppTarget(env.tasks, foldedAumid, messenger, n.title, n.pid, true) :
                                                                       exactTarget;
-    const bool openSystemCenter = ShouldOpenSystemNotificationCenter(n.source, n.appId.empty() ? aumid : n.appId);
+    const bool systemNotice = IsSystemNotice(n.source, n.appId.empty() ? aumid : n.appId);
     switch (ChooseNoticeAppRoute({titleHwnd != nullptr, n.source == L"wechat" && (n.title != Tr(L"New message") || !n.body.empty()), trayIcon.has_value(),
-                                  trayIcon && trayIcon->flashing, !appTaskKey.empty(), aumid.find(L'!') != std::wstring::npos, openSystemCenter},
+                                  trayIcon && trayIcon->flashing, !appTaskKey.empty(), aumid.find(L'!') != std::wstring::npos, systemNotice},
                                  foldedAumid)) {
+    case NoticeAppRoute::OpenStartupApps:
+        if (LaunchNoticeUri(L"ms-settings:startupapps"))
+            return true;
+        [[fallthrough]];
     case NoticeAppRoute::OpenSystemNotificationCenter: return SendWinShortcut(WindowsBuild() >= 22000 ? 'N' : 'A');
     case NoticeAppRoute::ActivateTitleWindow: TaskModel::ActivateWindow(titleHwnd); return true;
     case NoticeAppRoute::WeChatOpenChat: ActivateWeChatChat(env, n, aumid, appTaskKey, allowPidFallback, trayIcon); return true;

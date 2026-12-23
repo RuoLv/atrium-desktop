@@ -187,6 +187,7 @@ internal sealed partial class BarSettings
         if (StartIcon.Length > 0)
             o["startIcon"] = StartIcon;
         if (Pins != null) o["pins"] = PinsJson(Pins);
+        if (Displays != null) o["displays"] = DisplaysJson(Displays);
         o["menuBarApps"] = PinsJson(MenuBarApps);
         o["menuBarAppsRunningOnly"] = MenuBarAppsRunningOnly;
         // Every surface's key, null while it takes the global material (a patch then says so too).
@@ -241,6 +242,56 @@ internal sealed partial class BarSettings
                 Math.Clamp(Num("shadow", g.Shadow), 0, 1),
                 (TryReadTint(m, out uint tint) ? tint : g.Tint) & 0xFFFFFFu);
         }
+    }
+
+    // Only what was chosen for a display.
+    private static JsonArray DisplaysJson(IEnumerable<DisplaySetup> displays)
+    {
+        var list = new JsonArray();
+        foreach (var d in displays)
+        {
+            var o = new JsonObject { ["id"] = d.Id };
+            foreach (var (key, on) in new[] { ("taskbar", d.Taskbar), ("right", d.Right), ("menuBar", d.MenuBar), ("sidebar", d.Sidebar),
+                                              ("sidebarOnLeft", d.SidebarOnLeft), ("stage", d.Stage),
+                                              ("stageRight", d.StageRight), ("widgets", d.Widgets),
+                                              ("widgetsOnRight", d.WidgetsOnRight) })
+            {
+                if (on is bool value) o[key] = value;
+            }
+            if (d.BarEdge.Length > 0) o["barEdge"] = d.BarEdge;
+            if (d.Apps.Length > 0) o["apps"] = d.Apps;
+            list.Add(o);
+        }
+        return list;
+    }
+
+    private static List<DisplaySetup> ReadDisplays(JsonArray list)
+    {
+        var displays = new List<DisplaySetup>();
+        foreach (var o in list.OfType<JsonObject>())
+        {
+            bool? Flag(string key) => o[key] is JsonValue v && v.TryGetValue(out bool on) ? on : null;
+            string Text(string key) => o[key] is JsonValue v && v.TryGetValue(out string? s) ? s ?? "" : "";
+            string id = Text("id");
+            if (id.Length == 0 || displays.Any(d => d.Id == id)) continue;
+            string edge = Text("barEdge"), apps = Text("apps");
+            displays.Add(new(id)
+            {
+                Taskbar = Flag("taskbar"),
+                Right = Flag("right"),
+                MenuBar = Flag("menuBar"),
+                Sidebar = Flag("sidebar"),
+                SidebarOnLeft = Flag("sidebarOnLeft"),
+                Stage = Flag("stage"),
+                StageRight = Flag("stageRight"),
+                Widgets = Flag("widgets"),
+                WidgetsOnRight = Flag("widgetsOnRight"),
+                BarEdge = edge is "bottom" or "top" or "left" or "right" ? edge : "",
+                Apps = apps is "window" or "all" ? apps : "",
+            });
+            if (displays.Count == 32) break;
+        }
+        return displays;
     }
 
     private static JsonArray PinsJson(IEnumerable<PinnedApp> pins)
@@ -446,6 +497,7 @@ internal sealed partial class BarSettings
             s.ControlRows = Settings.ControlRows.Normalize(f.ControlRows);
         s.Pins = f.Pins == null ? null : [.. f.Pins];
         if (o?["pins"] is JsonArray arr) s.Pins = ReadPins(arr);
+        s.Displays = o?["displays"] is JsonArray displays ? ReadDisplays(displays) : f.Displays == null ? null : [.. f.Displays];
         if (s.Pins is { Count: > 64 }) s.Pins.RemoveRange(64, s.Pins.Count - 64);
         s.MenuBarApps = o?["menuBarApps"] is JsonArray menuApps ? ReadPins(menuApps) : [.. f.MenuBarApps];
         if (s.MenuBarApps.Count > MaxMenuBarApps) s.MenuBarApps.RemoveRange(MaxMenuBarApps, s.MenuBarApps.Count - MaxMenuBarApps);

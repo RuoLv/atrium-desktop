@@ -14,7 +14,7 @@ public sealed partial class MainWindow
 {
     private sealed record WidgetChoice(string Kind, string Size, string Name, string Note, string Category);
 
-    // The gallery's groups, in order; a segmented control above shows all of them or one.
+    // The gallery's groups, in order; the segmented control above shows one.
     private static readonly string[] WidgetCategoryNames = ["Clock", "Weather", "Calendar", "Productivity", "Photos", "Music", "Desktop", "System"];
 
     private static WidgetChoice[] WidgetChoices =>
@@ -26,6 +26,8 @@ public sealed partial class MainWindow
         new("weather", "small", Loc.T("Weather"), Loc.T("Temperature and conditions"), "Weather"),
         new("weather", "medium", Loc.T("Weather"), Loc.T("Hourly forecast added"), "Weather"),
         new("weather", "large", Loc.T("Weather"), Loc.T("Five-day forecast added"), "Weather"),
+        new("weathercalendar", "medium", Loc.T("Weather and calendar"), Loc.T("Current weather beside the month"), "Weather"),
+        new("weathercalendar", "large", Loc.T("Weather and calendar"), Loc.T("Hourly forecast over the month"), "Weather"),
         new("calendar", "small", Loc.T("Calendar"), Loc.T("Today and lunar date"), "Calendar"),
         new("calendar", "medium", Loc.T("Calendar"), Loc.T("Month calendar added"), "Calendar"),
         new("calendar", "large", Loc.T("Lunar month calendar"), Loc.T("Lunar date or festival under each day"), "Calendar"),
@@ -51,7 +53,6 @@ public sealed partial class MainWindow
 
     private readonly Dictionary<string, FrameworkElement> _widgetSections = [];
 
-    // Each group under its name; the control above narrows the gallery to one group.
     private void BuildWidgetGallery()
     {
         foreach (string category in WidgetCategoryNames)
@@ -59,24 +60,10 @@ public sealed partial class MainWindow
             var grid = new ResponsiveGrid { MinCellWidth = 180, Gap = 12 };
             foreach (var choice in WidgetChoices.Where(c => c.Category == category))
                 grid.Children.Add(GalleryCard(choice));
-            var section = new StackPanel { Spacing = 8 };
-            section.Children.Add(new TextBlock
-            {
-                Text = Loc.T(category),
-                Style = (Style)Application.Current.Resources["RowTitleStyle"],
-                Margin = new Thickness(4, 0, 0, 0),
-            });
-            section.Children.Add(grid);
-            _widgetSections[category] = section;
-            WidgetGallery.Children.Add(section);
+            grid.Visibility = category == _widgetCategory ? Visibility.Visible : Visibility.Collapsed;
+            _widgetSections[category] = grid;
+            WidgetGallery.Children.Add(grid);
         }
-    }
-
-    private void OnWidgetCategoryChecked(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton { Tag: string category }) return;
-        foreach (var (name, section) in _widgetSections)
-            section.Visibility = category == "All" || category == name ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // The gallery only adds while the widgets are on.
@@ -149,14 +136,15 @@ public sealed partial class MainWindow
         button.IsEnabled = false;
         try
         {
-            string? error = await _client.AddWidgetAsync(choice.Kind, choice.Size);
+            _widgetsBefore = [.. _widgets.Select(w => w.Id)];
+            string? error = await _client.AddWidgetAsync(choice.Kind, choice.Size, _widgetDisplay);
             if (_tilesStopped || _session.Closed) return;
-            WidgetHint.Text = error == null
-                ? Loc.F("Added “{0}” to the desktop.", choice.Name)
-                : error.Contains("room", StringComparison.OrdinalIgnoreCase)
-                    ? Loc.T("No room on the desktop: remove or shrink a widget first.")
-                    : Loc.F("Not added: {0}", error);
-            WidgetHint.Visibility = Visibility.Visible;
+            if (error == null) ShowWidgetMap();
+            else _widgetsBefore = null;
+            WidgetHint.Text = error == null ? ""
+                : error.Contains("room", StringComparison.OrdinalIgnoreCase) ? Loc.T("No room on the desktop: remove or shrink a widget first.")
+                : Loc.F("Not added: {0}", error);
+            WidgetHint.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
         }
         finally
         {
@@ -180,7 +168,7 @@ public sealed partial class MainWindow
                 preview.RenderedMaterial.WidgetLocationCity == CurrentSettings.WidgetLocationCity &&
                 preview.RenderedMaterial.WidgetLocationCoords == CurrentSettings.WidgetLocationCoords &&
                 preview.RenderedMaterial.WidgetLocationTimezone == CurrentSettings.WidgetLocationTimezone &&
-                preview.Stamp == WidgetFaces.Stamp(preview.Choice.Kind) &&
+                preview.Stamp == WidgetFaces.Stamp(preview.Choice.Kind, "") &&
                 preview.RenderedGen == Photo.Generation)
             {
                 continue;
@@ -212,7 +200,7 @@ public sealed partial class MainWindow
             viewport.Width = sw;
             viewport.Height = sh;
             bool dark = frame.Lumas[0] > 0.5f;
-            long stamp = WidgetFaces.Stamp(c.Kind);
+            long stamp = WidgetFaces.Stamp(c.Kind, "");
             string material = CurrentSettings.WidgetMaterial;
             string locationKey =
                 $"{CurrentSettings.WidgetLocationMode}|{CurrentSettings.WidgetLocationCountry}|{CurrentSettings.WidgetLocationRegion}|" +

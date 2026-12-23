@@ -226,7 +226,7 @@ void StageManager::RemoveKeysFromRecent(const Set& keys)
     std::erase_if(recent_, [](const Set& set) { return set.empty(); });
 }
 
-void StageManager::ParkReplacedWindows(const Set& keys, Set& left, Set& others)
+void StageManager::ParkReplacedWindows(const Set& keys, Set& left, Set& others, bool animate)
 {
     for (const TaskItem& t : items_) {
         if (HasKey(keys, t.key))
@@ -238,7 +238,7 @@ void StageManager::ParkReplacedWindows(const Set& keys, Set& left, Set& others)
         for (auto h = t.windows.rbegin(); h != t.windows.rend(); ++h) {
             if (ShouldParkStageWindow(parked_.contains(*h), IsWindowVisible(*h) != FALSE, IsIconic(*h) != FALSE, OnMonitor(*h, monitor_), Transient(*h),
                                       FillsScreen(*h), IsWindowEnabled(*h) != FALSE, IsAuxiliaryUpdaterWindow(*h))) {
-                Park(*h, t.key);
+                Park(*h, t.key, animate);
                 any = true;
             }
         }
@@ -287,7 +287,9 @@ void StageManager::Stage(const Set& keys, bool add, HWND front, bool activate, c
     if (!add) {
         openIntent_.Cancel(); // a different stage supersedes an app launch still waiting for a window
         Set left, others;     // the stage's windows that were up; the rest
-        ParkReplacedWindows(keys, left, others);
+        // With an external foreground change (e.g. Alt+Tab), Windows has already
+        // put the new app on top. Never replay the old window over it.
+        ParkReplacedWindows(keys, left, others, activate || !front);
         const std::vector<Set> added = StageApplyReplacedGroups(recent_, stage_, keys, left, others);
         if (logChange && (!keys.empty() || !added.empty()))
             Log(L"stage: %s on the stage, %zu set(s) to the strip", keys.empty() ? L"the desktop" : keys.front().c_str(), added.size());
@@ -304,7 +306,7 @@ void StageManager::Stage(const Set& keys, bool add, HWND front, bool activate, c
 
 // The window's picture is taken first (a minimized window has none); it goes down once it has, or
 // after kDownMs whatever happened.
-void StageManager::Park(HWND window, const std::wstring& key)
+void StageManager::Park(HWND window, const std::wstring& key, bool animate)
 {
     restoring_.erase(window);
     Parked p;
@@ -312,11 +314,12 @@ void StageManager::Park(HWND window, const std::wstring& key)
     p.seq = ++seq_;
     p.since = GetTickCount64();
     p.down = false;
+    p.animate = animate;
     p.arranged = IsStageWindowArranged(window);
     if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &p.frame, sizeof(p.frame))))
         GetWindowRect(window, &p.frame);
     parked_[window] = p;
-    SetTransitions(window, false); // it goes at once: its picture flies instead
+    SetTransitions(window, false);
     if (auto fresh = pictures_.find(window);
         fresh != pictures_.end() && fresh->second.picture && fresh->second.picture->ok && GetTickCount64() - fresh->second.taken < kFreshMs) {
         PutDown(window, true);
@@ -370,6 +373,11 @@ void StageManager::PutDown(HWND window, bool fly)
         return;
     it->second.down = true;
     it->second.since = GetTickCount64();
+    std::erase_if(flights_, [&](const Flight& f) { return f.window == window; });
+    if (!it->second.animate) {
+        ShowWindowAsync(window, SW_SHOWMINNOACTIVE);
+        return;
+    }
     std::wstring key;
     auto picture = fly ? PictureOf(window, it->second.key, key) : nullptr;
     if (!picture || !picture->ok || !key.starts_with(L"stage|w|")) {
@@ -377,7 +385,6 @@ void StageManager::PutDown(HWND window, bool fly)
         ShowWindowAsync(window, SW_SHOWMINNOACTIVE);
         return;
     }
-    std::erase_if(flights_, [&](const Flight& f) { return f.window == window; });
     Flight f;
     f.window = window;
     f.picture = picture;

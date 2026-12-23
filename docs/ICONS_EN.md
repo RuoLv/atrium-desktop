@@ -80,12 +80,16 @@ This table is the one mapping between icons and meanings. New interfaces look he
 | `zzz` | Sleep |
 | `power` | Power |
 | `lock` | Lock, needs a credential (a secured Wi‑Fi network) |
-| `eye` / `eye-off` | Show / hide content (passwords, desktop icons) |
+| `eye` / `eye-off` | Show / hide content (passwords, desktop icons); `eye` also eye contact |
 | `settings` | Settings |
 | `dots` | More |
 | `grip-vertical` | Drag handle for reordering |
 | `scissors` | Screenshot |
 | `record` | Screen recording |
+| `badge-cc` | Live captions |
+| `camera-spark` | Studio effects (the camera's picture enhanced) |
+| `user-scan` | Automatic framing |
+| `background` | Background effects |
 | `sparkles` | Enhancement that has to be turned on, e.g. enhanced search |
 | `info-circle` | Explanation, hint |
 

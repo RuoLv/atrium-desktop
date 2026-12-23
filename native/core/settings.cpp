@@ -518,8 +518,75 @@ void WriteExtrasJson(const json::JsonObject& o, const Settings& s)
     WriteStringArrayJson(o, L"folderStackFiles", s.folderStackFiles);
 }
 
+void WriteDisplaysJson(const json::JsonObject& o, const Settings& s)
+{
+    if (!s.displays)
+        return;
+    json::JsonArray list;
+    for (const DisplaySetup& d : *s.displays) {
+        json::JsonObject e;
+        auto str = [&](const wchar_t* k, const std::wstring& v) {
+            if (!v.empty())
+                e.SetNamedValue(k, json::JsonValue::CreateStringValue(v));
+        };
+        auto flag = [&](const wchar_t* k, const std::optional<bool>& v) {
+            if (v)
+                e.SetNamedValue(k, json::JsonValue::CreateBooleanValue(*v));
+        };
+        str(L"id", d.id);
+        flag(L"taskbar", d.taskbar);
+        str(L"barEdge", d.barEdge);
+        str(L"apps", d.apps);
+        flag(L"right", d.right);
+        flag(L"menuBar", d.menuBar);
+        flag(L"sidebar", d.sidebar);
+        flag(L"sidebarOnLeft", d.sidebarOnLeft);
+        flag(L"stage", d.stage);
+        flag(L"stageRight", d.stageRight);
+        flag(L"widgets", d.widgets);
+        flag(L"widgetsOnRight", d.widgetsOnRight);
+        list.Append(e);
+    }
+    o.SetNamedValue(L"displays", list);
+}
+
+void ReadDisplaysJson(const json::JsonObject& o, Settings& s)
+{
+    if (!o.HasKey(L"displays") || o.GetNamedValue(L"displays").ValueType() != json::JsonValueType::Array)
+        return;
+    std::vector<DisplaySetup> list;
+    for (const auto& v : o.GetNamedArray(L"displays")) {
+        if (v.ValueType() != json::JsonValueType::Object)
+            continue;
+        const json::JsonObject e = v.GetObject();
+        auto str = [&](const wchar_t* k, std::initializer_list<std::wstring_view> known) {
+            std::wstring value(e.GetNamedString(k, L""));
+            return std::ranges::find(known, value) != known.end() ? value : std::wstring{};
+        };
+        auto flag = [&](const wchar_t* k) {
+            return e.HasKey(k) && e.GetNamedValue(k).ValueType() == json::JsonValueType::Boolean ? std::optional(e.GetNamedBoolean(k)) : std::nullopt;
+        };
+        DisplaySetup d{.id = std::wstring(e.GetNamedString(L"id", L"")),
+                       .taskbar = flag(L"taskbar"),
+                       .right = flag(L"right"),
+                       .menuBar = flag(L"menuBar"),
+                       .sidebar = flag(L"sidebar"),
+                       .sidebarOnLeft = flag(L"sidebarOnLeft"),
+                       .stage = flag(L"stage"),
+                       .stageRight = flag(L"stageRight"),
+                       .widgets = flag(L"widgets"),
+                       .widgetsOnRight = flag(L"widgetsOnRight"),
+                       .barEdge = str(L"barEdge", {L"bottom", L"top", L"left", L"right"}),
+                       .apps = str(L"apps", {L"all", L"window"})};
+        if (!d.id.empty() && list.size() < 32 && std::ranges::find(list, d.id, &DisplaySetup::id) == list.end())
+            list.push_back(std::move(d));
+    }
+    s.displays = std::move(list);
+}
+
 void WriteSystemJson(const json::JsonObject& o, const Settings& s)
 {
+    WriteDisplaysJson(o, s);
     auto num = [&](const wchar_t* k, double v) { o.SetNamedValue(k, json::JsonValue::CreateNumberValue(v)); };
     auto flag = [&](const wchar_t* k, bool v) { o.SetNamedValue(k, json::JsonValue::CreateBooleanValue(v)); };
     auto str = [&](const wchar_t* k, const std::wstring& v) { o.SetNamedValue(k, json::JsonValue::CreateStringValue(v)); };
@@ -865,6 +932,7 @@ bool Settings::FromJson(const std::wstring& text, const Settings& base, Settings
         ReadStringArrayJson(o, L"controlModules", modules);
         s.controlRows = ControlRowsFromModules(std::move(modules));
     }
+    ReadDisplaysJson(o, s);
     str(L"dockDisplayMode", s.dockDisplayMode);
     num(L"dockDisplayDelay", s.dockDisplayDelay);
     str(L"dockDisplay", s.dockDisplay);

@@ -37,7 +37,7 @@ const KindName kKinds[] = {{WidgetKind::Clock, L"clock"},         {WidgetKind::C
                            {WidgetKind::Digital, L"digital"},     {WidgetKind::System, L"system"},     {WidgetKind::Notes, L"notes"},
                            {WidgetKind::Reminders, L"reminders"}, {WidgetKind::Photos, L"photos"},     {WidgetKind::Weather, L"weather"},
                            {WidgetKind::Bluetooth, L"bluetooth"}, {WidgetKind::Network, L"network"},   {WidgetKind::Music, L"music"},
-                           {WidgetKind::DeskFiles, L"deskfiles"}, {WidgetKind::DeskApps, L"deskapps"}};
+                           {WidgetKind::DeskFiles, L"deskfiles"}, {WidgetKind::DeskApps, L"deskapps"}, {WidgetKind::WeatherCalendar, L"weathercalendar"}};
 
 } // namespace
 
@@ -79,6 +79,21 @@ std::wstring LocalCity()
     return CanonicalCity(end == std::wstring::npos ? d : d.substr(0, end));
 }
 
+std::wstring NewWidgetId()
+{
+    GUID g{};
+    static_cast<void>(CoCreateGuid(&g));
+    wchar_t b[16];
+    swprintf_s(b, L"%08lx", g.Data1);
+    return b;
+}
+
+std::wstring OwnWeatherPath(const std::wstring& id)
+{
+    std::wstring p = SettingsPath();
+    return p.substr(0, p.find_last_of(L'\\')) + L"\\weather-" + id + L".json";
+}
+
 } // namespace widget_detail
 
 using namespace widget_detail;
@@ -116,14 +131,69 @@ std::vector<Reminder> ParseReminderItems(const json::JsonObject& e)
     return items;
 }
 
+// A widget's own settings (docs/SETTINGS-PROTOCOL.md, "Widget options"): the keys widgets.json and the
+// settings app share. All of them are taken from `e`, one left out going back to its default.
+void ReadOptions(const json::JsonObject& e, WidgetContent& content)
+{
+    content.folder = e.GetNamedString(L"folder", L"");
+    content.cities = ParseCityList(e);
+    content.hideNames = e.GetNamedBoolean(L"hideNames", false);
+    content.lunar = e.GetNamedBoolean(L"lunar", true);
+    content.photoMinutes = std::clamp(int(e.GetNamedNumber(L"photoMinutes", 10)), 0, 1440);
+    content.drive = e.GetNamedString(L"drive", L"");
+    if (content.drive.size() != 2 || !iswalpha(content.drive[0]) || content.drive[1] != L':')
+        content.drive.clear();
+    content.metrics.clear();
+    if (e.HasKey(L"metrics") && e.GetNamedValue(L"metrics").ValueType() == json::JsonValueType::Array)
+        for (const auto& mv : e.GetNamedArray(L"metrics")) {
+            if (mv.ValueType() != json::JsonValueType::String || content.metrics.size() >= 3)
+                continue;
+            std::wstring m(mv.GetString());
+            if ((m == L"cpu" || m == L"gpu" || m == L"memory" || m == L"disk") && std::ranges::find(content.metrics, m) == content.metrics.end())
+                content.metrics.push_back(std::move(m));
+        }
+    content.location.reset();
+    if (e.HasKey(L"place") && e.GetNamedValue(L"place").ValueType() == json::JsonValueType::Object) {
+        const json::JsonObject p = e.GetNamedObject(L"place");
+        auto str = [&](const wchar_t* key) { return std::wstring(p.GetNamedString(key, L"")); };
+        content.location = WidgetLocationConfig{str(L"mode") == L"manual", str(L"country"), str(L"region"), str(L"city"), str(L"coords"), str(L"timezone")};
+    }
+}
+
+void WriteOptions(json::JsonObject& e, WidgetKind kind, const WidgetContent& c)
+{
+    auto str = [](const std::wstring& s) { return json::JsonValue::CreateStringValue(s); };
+    if (kind == WidgetKind::System && !c.metrics.empty()) {
+        json::JsonArray metrics;
+        for (const std::wstring& m : c.metrics)
+            metrics.Append(str(m));
+        e.SetNamedValue(L"metrics", metrics);
+    }
+    if (kind == WidgetKind::System && !c.drive.empty())
+        e.SetNamedValue(L"drive", str(c.drive));
+    if ((kind == WidgetKind::Calendar || kind == WidgetKind::WeatherCalendar) && !c.lunar)
+        e.SetNamedValue(L"lunar", json::JsonValue::CreateBooleanValue(false));
+    if (kind == WidgetKind::Photos && c.photoMinutes != 10)
+        e.SetNamedValue(L"photoMinutes", json::JsonValue::CreateNumberValue(c.photoMinutes));
+    if (c.location) {
+        json::JsonObject p;
+        p.SetNamedValue(L"mode", str(c.location->manual ? L"manual" : L"auto"));
+        p.SetNamedValue(L"country", str(c.location->country));
+        p.SetNamedValue(L"region", str(c.location->region));
+        p.SetNamedValue(L"city", str(c.location->city));
+        p.SetNamedValue(L"coords", str(c.location->coords));
+        p.SetNamedValue(L"timezone", str(c.location->timezone));
+        e.SetNamedValue(L"place", p);
+    }
+}
+
 WidgetContent ParseWidgetContent(const json::JsonObject& e)
 {
     WidgetContent content;
+    ReadOptions(e, content);
+    content.id = e.GetNamedString(L"id", L"");
     content.text = ClampText(std::wstring(e.GetNamedString(L"text", L"")), kMaxNoteText);
-    content.folder = e.GetNamedString(L"folder", L"");
-    content.cities = ParseCityList(e);
     content.items = ParseReminderItems(e);
-    content.hideNames = e.GetNamedBoolean(L"hideNames", false);
     if (e.HasKey(L"pins") && e.GetNamedValue(L"pins").ValueType() == json::JsonValueType::Array)
         for (const auto& pv : e.GetNamedArray(L"pins")) {
             if (pv.ValueType() != json::JsonValueType::Object || content.pins.size() >= kMaxShelfPins)
@@ -160,6 +230,9 @@ json::JsonObject SerializeWidget(WidgetKind kind, WidgetSize size, int col, int 
     e.SetNamedValue(L"row", json::JsonValue::CreateNumberValue(row));
     if (!display.empty())
         e.SetNamedValue(L"display", json::JsonValue::CreateStringValue(display));
+    if (!c.id.empty())
+        e.SetNamedValue(L"id", json::JsonValue::CreateStringValue(c.id));
+    WriteOptions(e, kind, c);
     if (kind == WidgetKind::Notes || (kind == WidgetKind::DeskFiles && !c.text.empty())) // a files box: its filter
         e.SetNamedValue(L"text", json::JsonValue::CreateStringValue(c.text));
     if (kind == WidgetKind::Reminders) {
@@ -297,7 +370,8 @@ IconImage ReadPhoto(const std::wstring& path, UINT w, UINT h)
 bool SameWidgetDisplay(const WidgetDisplay& a, const WidgetDisplay& b)
 {
     return a.id == b.id && a.monitor == b.monitor && EqualRect(&a.bounds, &b.bounds) && EqualRect(&a.work, &b.work) && a.primary == b.primary &&
-           a.stageSide == b.stageSide && a.barEdge == b.barEdge && a.scale == b.scale && a.menuBar == b.menuBar;
+           a.stageSide == b.stageSide && a.barEdge == b.barEdge && a.scale == b.scale && a.menuBar == b.menuBar && a.widgets == b.widgets &&
+           a.onRight == b.onRight;
 }
 
 bool SameDisplayGeometry(const std::vector<WidgetDisplay>& a, const std::vector<WidgetDisplay>& b)
@@ -327,6 +401,25 @@ WidgetSize NormalizeWidgetSize(WidgetKind kind, WidgetSize size)
 }
 
 } // namespace
+
+namespace widget_detail {
+
+bool ReadWidgetOptions(const std::wstring& text, WidgetContent& content)
+{
+    json::JsonObject o{nullptr};
+    if (!json::JsonObject::TryParse(text, o))
+        return false;
+    ReadOptions(o, content);
+    return true;
+}
+
+std::wstring WidgetOptionText(const std::wstring& text, const wchar_t* key)
+{
+    json::JsonObject o{nullptr};
+    return json::JsonObject::TryParse(text, o) ? std::wstring(o.GetNamedString(key, L"")) : std::wstring{};
+}
+
+} // namespace widget_detail
 
 bool DesktopWidgets::ParseNames(const std::wstring& kind, const std::wstring& size, WidgetKind& outKind, WidgetSize& outSize)
 {
@@ -398,7 +491,7 @@ int WidgetDisplayRows(const WidgetDisplay& display)
 
 // One grid per display, hugging the edge the widgets live by (kMargin from it): whatever the grid
 // does not fill is left at the far edge, so any two neighbours stand kWidgetGap apart.
-RECT WidgetDisplayCellRect(const WidgetDisplay& display, int col, int row, WidgetSize size, bool onRight)
+RECT WidgetDisplayCellRect(const WidgetDisplay& display, int col, int row, WidgetSize size)
 {
     const int maxCol = std::max(0, WidgetDisplayCols(display) - WidgetCols(size));
     const int maxRow = std::max(0, WidgetDisplayRows(display) - WidgetRows(size));
@@ -407,7 +500,7 @@ RECT WidgetDisplayCellRect(const WidgetDisplay& display, int col, int row, Widge
     const RECT wa = WidgetDisplayWorkArea(display);
     const float s = WidgetDisplayScale(display);
     const float step = kWidgetCell + kWidgetGap;
-    const float left = onRight ? float(wa.right - wa.left) / s - kMargin - float(col) * step - WidgetWidth(size) : kMargin + float(col) * step;
+    const float left = display.onRight ? float(wa.right - wa.left) / s - kMargin - float(col) * step - WidgetWidth(size) : kMargin + float(col) * step;
     const int x = wa.left + int(std::lround(left * s));
     const int y = wa.top + int(std::lround((kMargin + float(row) * step) * s));
     return RECT{x, y, x + int(std::lround(WidgetWidth(size) * s)), y + int(std::lround(WidgetHeight(size) * s))};
@@ -424,7 +517,12 @@ WidgetContent CopyWidgetContent(const WidgetContent& src)
     dst.hidden = src.hidden;
     dst.order = src.order;
     dst.hideNames = src.hideNames;
-    return dst;
+    dst.metrics = src.metrics;
+    dst.drive = src.drive;
+    dst.location = src.location;
+    dst.lunar = src.lunar;
+    dst.photoMinutes = src.photoMinutes;
+    return dst; // its id stays the original's: the copy gets its own
 }
 
 bool ParseWidgetLayoutJson(const std::wstring& text, const std::wstring& desktopDisplayId, WidgetLayoutData& out)
@@ -524,7 +622,7 @@ bool SeedMissingWidgetDisplays(std::vector<WidgetRecord>& widgets, std::vector<s
         if (widgets[i].display == desktopDisplayId)
             sourceIndices.push_back(i);
     for (const WidgetDisplay& d : displays) {
-        if (d.id.empty() || isSeeded(d.id))
+        if (d.id.empty() || !d.widgets || isSeeded(d.id))
             continue;
         if (d.id == desktopDisplayId || std::ranges::any_of(widgets, [&](const WidgetRecord& w) { return w.display == d.id; })) {
             seededDisplays.push_back(d.id);
@@ -549,7 +647,7 @@ bool SeedMissingWidgetDisplays(std::vector<WidgetRecord>& widgets, std::vector<s
 }
 
 WidgetDropTarget ResolveWidgetDropTarget(const std::vector<WidgetDisplay>& activeDisplays, const std::wstring& sourceDisplay, int sourceCol, int sourceRow,
-                                         WidgetSize size, RECT droppedRect, POINT releasePoint, bool onRight, const std::vector<WidgetPlacement>& occupied)
+                                         WidgetSize size, RECT droppedRect, POINT releasePoint, const std::vector<WidgetPlacement>& occupied)
 {
     WidgetDropTarget fallback{sourceDisplay, sourceCol, sourceRow, false};
     if (activeDisplays.empty())
@@ -579,7 +677,7 @@ WidgetDropTarget ResolveWidgetDropTarget(const std::vector<WidgetDisplay>& activ
     const float cy = float(droppedRect.top + droppedRect.bottom) * 0.5f;
     const float halfW = WidgetWidth(size) * s * 0.5f;
     const float halfH = WidgetHeight(size) * s * 0.5f;
-    const float colDip = onRight ? (float(wa.right) - (cx + halfW)) / s - kMargin : ((cx - halfW) - float(wa.left)) / s - kMargin;
+    const float colDip = target->onRight ? (float(wa.right) - (cx + halfW)) / s - kMargin : ((cx - halfW) - float(wa.left)) / s - kMargin;
     const float rowDip = ((cy - halfH) - float(wa.top)) / s - kMargin;
     const float fCol = colDip / step;
     const float fRow = rowDip / step;
@@ -642,7 +740,8 @@ const WidgetDisplay* DesktopWidgets::FindDisplay(const std::wstring& id) const
 
 bool DesktopWidgets::IsDisplayActive(const std::wstring& id) const
 {
-    if (id.empty() || !FindDisplay(id))
+    const WidgetDisplay* display = id.empty() ? nullptr : FindDisplay(id);
+    if (!display || !display->widgets)
         return false;
     return allDisplays_ || id == desktopDisplayId_;
 }
@@ -676,8 +775,6 @@ void DesktopWidgets::SetDisplays(std::vector<WidgetDisplay> displays, std::wstri
     displays_ = std::move(displays);
     desktopDisplayId_ = std::move(desktopDisplayId);
     allDisplays_ = allDisplays;
-    if (!addTargetDisplay_.empty() && !IsDisplayActive(addTargetDisplay_))
-        ClearAddTarget();
     if (!enabled_)
         return;
     const bool seeded = SeedActiveDisplays();
@@ -728,6 +825,8 @@ bool DesktopWidgets::AddLoadedWidget(WidgetKind kind, WidgetSize size, int col, 
     w.overflowHidden = false;
     w.displayActive = IsDisplayActive(display);
     w.content = content;
+    if (w.content.id.empty())
+        w.content.id = NewWidgetId();
     if (kind == WidgetKind::DeskFiles && size != WidgetSize::Large)
         w.content.text.clear();
     return true;
@@ -790,10 +889,11 @@ void DesktopWidgets::Load()
     }
     if (!read)
         LoadDefaults();
-    if (SeedActiveDisplays()) {
+    const bool seeded = SeedActiveDisplays();
+    if (seeded)
         RefitToGrid(false);
+    if (seeded || text.find(L"\"id\"") == std::wstring::npos) // saved before the widgets had ids: the settings app needs them
         Save();
-    }
 }
 
 void DesktopWidgets::Save() const

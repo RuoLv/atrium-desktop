@@ -21,8 +21,10 @@ public sealed partial class MainWindow
         "airplane" => Icon.Plane,
         "hideicons" => Icon.EyeOff,
         "vpn" => Icon.Vpn,
+        "studio" => Icon.CameraSpark,
         "screenshot" => Icon.Scissors,
         "record" => Icon.Record,
+        "livecaptions" => Icon.BadgeCc,
         "calculator" => Icon.Calculator,
         "settings" => Icon.Settings,
         _ => Icon.AccessPoint,
@@ -38,8 +40,10 @@ public sealed partial class MainWindow
         "airplane" => "Airplane mode",
         "hideicons" => "Hide desktop icons",
         "vpn" => "VPN",
+        "studio" => "Studio effects",
         "screenshot" => "Screenshot",
         "record" => "Screen recording",
+        "livecaptions" => "Live captions",
         "calculator" => "Calculator",
         "settings" => "Settings",
         _ => "Mobile hotspot",
@@ -50,6 +54,7 @@ public sealed partial class MainWindow
     {
         "screenshot" => "Snip part of the screen",
         "record" => "Record the screen",
+        "livecaptions" => "Caption the sound playing",
         "calculator" => "Open Calculator",
         _ => "Open Windows Settings",
     };
@@ -331,7 +336,8 @@ public sealed partial class MainWindow
         {
             int where = rows.FindIndex(r => r.Slots.Contains(id));
             string label = where >= 0 && id != current ? Loc.F("{0} (row {1})", Loc.T(ModuleTitle(id)), where + 1) : Loc.T(ModuleTitle(id));
-            string? note = id == "vpn" ? Loc.T("Only VPNs added in Windows Settings appear here.") : null;
+            string? note = id == "vpn" ? Loc.T("Only VPNs added in Windows Settings appear here.")
+                : id == "studio" ? Loc.T("Needs a camera with Windows Studio Effects.") : null;
             list.Children.Add(MakeRow(ModuleIcon(id), label, note, id == current, where < 0 || id == current, () => SetPlace(index, slot, id)));
         }
         if (current.Length > 0)

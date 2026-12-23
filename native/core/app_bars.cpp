@@ -1,3 +1,4 @@
+#include "ui/display_setup.h"
 #include "app_runtime.h"
 
 #include "app_handlers.h"
@@ -18,6 +19,7 @@
 #include "shell/desktop_agent_client.h"
 #include "shell/desktop_icons.h"
 #include "shell/displays.h"
+#include "shell/drop_paths.h"
 #include "shell/feishu_source.h"
 #include "shell/game_pause.h"
 #include "shell/games.h"
@@ -56,6 +58,7 @@
 #include <shellscalingapi.h>
 
 #include <algorithm>
+#include <iterator>
 #include <optional>
 
 namespace atrium {
@@ -191,13 +194,13 @@ void ApplyDesktopIcons(const Settings& s, const std::vector<DisplayInfo>& displa
 {
     std::vector<RECT> blocked;
     if (s.bar && s.desktopIconsAvoid) {
-        const HMONITOR fixed = s.dockDisplayMode == L"fixed" ? ResolveDisplay(displays, s.dockDisplay) : nullptr;
         for (const DisplayInfo& d : displays) {
-            if ((s.dockDisplayMode == L"primary" && !d.primary) || (fixed && d.monitor != fixed))
+            const DisplayView view = ConnectedView(s, d, displays);
+            if (!view.taskbar && !BarFollowsPointer(s))
                 continue;
             UINT dpi = 96, dpiY = 96;
             GetDpiForMonitor(d.monitor, MDT_EFFECTIVE_DPI, &dpi, &dpiY);
-            blocked.push_back(BarFootprint(ParseBarEdge(s.barEdge), d.bounds, float(dpi) / 96.f, s.height, s.margin, s.autoWidth, s.width));
+            blocked.push_back(BarFootprint(view.edge, d.bounds, float(dpi) / 96.f, s.height, s.margin, s.autoWidth, s.width));
         }
     }
     if (blocked.empty() && !g_app.desktopIcons)
@@ -207,26 +210,21 @@ void ApplyDesktopIcons(const Settings& s, const std::vector<DisplayInfo>& displa
     g_app.desktopIcons->Set(std::move(blocked));
 }
 
-std::wstring ResolveDisplayId(const std::vector<DisplayInfo>& displays, const std::wstring& savedId)
+std::wstring PrimaryDisplayId(const std::vector<DisplayInfo>& displays)
 {
-    const HMONITOR mon = ResolveDisplay(displays, savedId);
-    if (auto it = std::ranges::find(displays, mon, &DisplayInfo::monitor); it != displays.end())
-        return it->id;
-    return displays.empty() ? savedId : displays.front().id;
+    const auto it = std::ranges::find(displays, true, &DisplayInfo::primary);
+    return it != displays.end() ? it->id : displays.empty() ? std::wstring{} : displays.front().id;
 }
 
 std::vector<WidgetDisplay> BuildWidgetDisplays(const Settings& s, const std::vector<DisplayInfo>& displays)
 {
-    const HMONITOR fixed = s.dockDisplayMode == L"fixed" ? ResolveDisplay(displays, s.dockDisplay) : nullptr;
-    const BarEdge edge = ParseBarEdge(s.barEdge);
-    const std::vector<std::wstring> menuBarDisplays = ResolveMenuBarDisplays(s.menuBar, displays, s.dockDisplayMode, s.dockDisplay);
     std::vector<WidgetDisplay> out;
     out.reserve(displays.size());
     for (const DisplayInfo& d : displays) {
-        const bool hasBar = s.bar && (s.dockDisplayMode != L"primary" || d.primary) && (!fixed || d.monitor == fixed);
-        const bool hasMenuBar = std::ranges::find(menuBarDisplays, d.id) != menuBarDisplays.end();
+        const DisplayView view = ConnectedView(s, d, displays);
+        const bool hasBar = s.bar && (view.taskbar || BarFollowsPointer(s));
         out.push_back({d.id, d.monitor, d.bounds, d.work, d.primary, g_app.stage ? g_app.stage->StageSideOnMonitor(d.monitor) : 0,
-                       hasBar ? std::optional<BarEdge>(edge) : std::nullopt, 0.f, hasMenuBar});
+                       hasBar ? std::optional<BarEdge>(view.edge) : std::nullopt, 0.f, s.menuBar && view.menuBar, view.widgets, view.widgetsOnRight});
     }
     return out;
 }
@@ -238,8 +236,7 @@ void ApplyDesktopAndSystemSettings(const Settings& s)
     Settings stageSettings = s;
     stageSettings.stageManager = g_app.userSettings.stageManager;
     g_app.stage->ApplySettings(stageSettings, displays, g_app.gamePause.paused);
-    g_app.widgets->SetDisplays(BuildWidgetDisplays(s, displays), ResolveDisplayId(displays, s.desktopDisplay), s.widgetDisplayMode == L"all");
-    g_app.widgets->SetOnRight(s.widgetsOnRight);
+    g_app.widgets->SetDisplays(BuildWidgetDisplays(s, displays), PrimaryDisplayId(displays), true);
     const GenieTiming gt = GenieTimingForSpeed(s.genieSpeed);
     g_app.genie->SetTiming(gt.flightMs, gt.dissolveMs);
     g_app.genie->SetEnabled(s.genieMinimize && s.bar);
@@ -483,7 +480,6 @@ void ApplyEffectiveSettings(Settings s, bool refreshDisplays)
     const bool badgesChanged = g_app.displaySettings.barBadges != s.barBadges;
     const bool iconPackChanged = g_app.displaySettings.iconPack != s.iconPack;
     const bool combineChanged = g_app.displaySettings.barCombine != s.barCombine;
-    g_app.desktopDisplay = s.desktopDisplay;
     g_app.displaySettings = s;
     Theme::SetGlass(s.tint, s.transparency);
     const float radius = float(std::clamp(s.cornerRadius, 8.0, std::max(8.0, s.height / 2)));
@@ -638,14 +634,15 @@ void SyncRemoteCompatibility()
     g_app.displaySettings.remoteVisible = remote;
     SetRemoteVisible(remote);
     RefreshCaptureExclusion();
-    ForBars([](Bar& bar) { bar.Apply(g_app.displaySettings); });
+    SyncDisplayBars(g_app.displaySettings);
     Log(L"core: automatic compatibility %s (RustDesk=%d UU=%d)", remote ? L"on" : L"off", g_app.rustDesk.active, g_app.uu.active);
 }
 
 void ApplyShellSettings(const Settings& s)
 {
     const bool wantTrayHost = s.trayHost && g_app.shellReady;
-    const bool wantHideTaskbar = s.bar && s.hideTaskbar && g_app.shellReady;
+    const bool wantHideTaskbar =
+        s.bar && s.hideTaskbar && g_app.shellReady && (BarFollowsPointer(s) || !DisplaysShowing(s, CachedDisplays(), &DisplayView::taskbar).empty());
     const ShellTrayHostOrder trayOrder = PlanShellTrayHostOrder(wantTrayHost);
     // Atrium's own icon goes back to Explorer's tray once Atrium stops hosting it. A host that missed the
     // stop steps back by itself when Explorer's taskbar comes first; the status timer sends the stop again.
@@ -803,7 +800,16 @@ void ConfigureBar(Bar& bar)
             g_app.tasks->Show(key);
     };
     bar.canOpenFiles = [](const std::wstring& key) { return g_app.tasks->CanOpenFiles(AppKeyOf(key)); };
-    bar.onDropFiles = [](const std::wstring& key, const std::vector<std::wstring>& files) { g_app.tasks->OpenFiles(AppKeyOf(key), files); };
+    bar.onDropFiles = [](const std::wstring& key, const std::vector<std::wstring>& files) {
+        if (key != kStacksKey) {
+            g_app.tasks->OpenFiles(AppKeyOf(key), files);
+            return;
+        }
+        g_app.server->Modify([&](Settings& s) {
+            std::ranges::copy_if(files, std::back_inserter(s.folderStacks), IsFolderPath);
+            s.showFolderStacks = true;
+        });
+    };
     bar.onContextMenu = ShowMenu;
     bar.onPreview = [&bar](const std::wstring& key, const std::vector<HWND>& windows, POINT anchor) {
         g_app.preview->Show(key, windows, anchor, bar.BarRect(), g_app.tasks->Icon(AppKeyOf(key), 64));
@@ -1062,15 +1068,27 @@ void PublishGlassPanel(const GlassPanel& panel)
     ForBars([&](Bar& bar) { bar.SetPanel(panel, &bar == owner); });
 }
 
-void SyncDisplayBars(const Settings& settings, bool refresh, bool workAreaOnly)
+void SyncDisplayBars(const Settings& s, bool refresh, bool workAreaOnly)
 {
     const auto& displays = CachedDisplays(refresh);
+    // The main bar follows the pointer, or stands on the first display with a taskbar (it is hidden with none).
+    const bool all = s.bar && !BarFollowsPointer(s);
+    const std::vector<DisplayInfo> shown = DisplaysShowing(s, displays, &DisplayView::taskbar);
+    Settings settings = s;
+    if (all) {
+        settings.dockDisplayMode = L"fixed";
+        settings.dockDisplay = shown.empty() ? std::wstring{} : shown.front().id;
+    }
+    const std::wstring& mainId = settings.dockDisplay;
+    const bool visible = s.bar && (!all || !shown.empty());
+    // Hot-plug also runs without a settings change. Hand Explorer back its bar if no target remains.
+    if (refresh && !workAreaOnly && s.bar && s.hideTaskbar && g_app.shellReady && visible != g_app.bar->Visible())
+        g_app.chrome->SetTaskbarHidden(visible);
     // Keep existing renderers when changing appearance; only retire disconnected or unused bars.
-    const bool all = settings.bar && settings.dockDisplayMode == L"all";
     std::vector<std::unique_ptr<Bar>> retired;
     bool closeActive = false;
     std::erase_if(g_app.secondaryBars, [&](auto& bar) {
-        if (all && std::ranges::any_of(displays, [&](const DisplayInfo& d) { return !d.primary && d.id == bar->DisplayOverride(); }))
+        if (all && std::ranges::any_of(shown, [&](const DisplayInfo& d) { return d.id != mainId && d.id == bar->DisplayOverride(); }))
             return false;
         if (g_app.activeBar == bar.get())
             g_app.activeBar = g_app.bar.get(), closeActive = true;
@@ -1088,8 +1106,8 @@ void SyncDisplayBars(const Settings& settings, bool refresh, bool workAreaOnly)
     if (g_app.drainingBars.size() > beforeSlow)
         Log(L"core: %zu secondary display renderer(s) slow during removal; draining", g_app.drainingBars.size() - beforeSlow);
     if (all)
-        for (const DisplayInfo& display : displays) {
-            if (display.primary || std::ranges::any_of(g_app.secondaryBars, [&](const auto& bar) { return bar->DisplayOverride() == display.id; }))
+        for (const DisplayInfo& display : shown) {
+            if (display.id == mainId || std::ranges::any_of(g_app.secondaryBars, [&](const auto& bar) { return bar->DisplayOverride() == display.id; }))
                 continue;
             auto bar = std::make_unique<Bar>(g_app.instance, g_app.capturable, display.id);
             ConfigureBar(*bar);
@@ -1106,15 +1124,13 @@ void SyncDisplayBars(const Settings& settings, bool refresh, bool workAreaOnly)
         bar.Apply(settings);
         bar.SetItems(items);
         // At sign-in Explorer keeps its taskbar until ApplyShellSettings can take over.
-        bar.SetVisible(settings.bar && (!settings.hideTaskbar || g_app.shellReady));
+        bar.SetVisible(visible && (!settings.hideTaskbar || g_app.shellReady));
     });
     if (remapPanels)
         Surface::SetGlassHost(PublishGlassPanel);
     if (!workAreaOnly)
         SyncMenuBars(settings, refresh);
     SyncDesktopBackdropPause();
-    const BarEdge edge = ParseBarEdge(settings.barEdge);
-    g_app.stage->SetBarEdge(edge);
     g_app.notes->PanelsChanged();
     SyncDesktopDropBars();
 }
@@ -1136,8 +1152,7 @@ void UpdateDesktopMonitor(bool notify)
 {
     const auto& displays = CachedDisplays();
     g_app.stage->SyncDisplays(displays, true);
-    g_app.widgets->SetDisplays(BuildWidgetDisplays(g_app.displaySettings, displays), ResolveDisplayId(displays, g_app.desktopDisplay),
-                               g_app.displaySettings.widgetDisplayMode == L"all", true);
+    g_app.widgets->SetDisplays(BuildWidgetDisplays(g_app.displaySettings, displays), PrimaryDisplayId(displays), true, true);
     if (notify)
         g_app.notes->PanelsChanged();
 }

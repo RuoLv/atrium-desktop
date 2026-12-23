@@ -29,6 +29,7 @@ struct MenuBarTestAccess {
     static int Pressed(const MenuBar& bar) { return bar.pressed_; }
     static void CallApplyBackdrop(MenuBar& bar) { bar.ApplyBackdrop(); }
     static size_t AppSlotCount(const MenuBar& bar) { return bar.appSlots_.size(); }
+    static size_t AppIconCount(const MenuBar& bar) { return bar.appIcons_.size(); }
 
     static void ConfigureApps(MenuBar& bar, const std::vector<PinnedApp>& apps, bool runningOnly = true)
     {
@@ -629,6 +630,7 @@ TEST(MenuBarInteractionTest, KeptAppsShowOnlyWhileTheirTrayIconsExist)
     app.name = L"Chat";
     app.path = L"C:\\Apps\\Chat.exe";
     bar.Apply(false, MenuBarStyle::Light, {}, {app}, false, MenuBarVisibility{}, true);
+    EXPECT_EQ(MenuBarTestAccess::AppIconCount(bar), 0u) << "an inactive bar should not start loading shell icons";
     EXPECT_EQ(MenuBarTestAccess::AppSlotCount(bar), 0u) << "a pin without a running tray icon has no menu bar slot";
 
     auto icon = std::make_shared<TrayIcon>();

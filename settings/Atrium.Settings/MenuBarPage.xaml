@@ -7,16 +7,21 @@
     xmlns:local="using:Atrium.Settings">
 
     <StackPanel Spacing="8">
-        <Border x:Name="MenuBarStage" x:FieldModifier="internal" Height="300" CornerRadius="24" Background="{StaticResource StagePlaceholderBrush}">
+        <Border x:Name="MenuBarStage" x:FieldModifier="internal" Height="300" CornerRadius="24" Background="{StaticResource StagePlaceholderBrush}"
+                local:ContinuousCorners.ClipChildren="True">
             <Grid>
-                <Border x:Name="MenuBarPreviewStrip" x:FieldModifier="internal" Height="24" VerticalAlignment="Top" CornerRadius="24,24,0,0"
-                        Padding="16,0,16,0">
-                    <Grid>
-                        <StackPanel x:Name="MenuBarPreviewLeft" x:FieldModifier="internal" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" />
-                        <StackPanel x:Name="MenuBarPreviewRight" x:FieldModifier="internal" Orientation="Horizontal" Spacing="16" HorizontalAlignment="Right"
-                                    VerticalAlignment="Center" />
-                    </Grid>
-                </Border>
+                <!-- Wider than the stage with many entries: the whole strip is drawn smaller -->
+                <Viewbox VerticalAlignment="Top">
+                    <Border x:Name="MenuBarPreviewStrip" x:FieldModifier="internal" Height="24" Padding="24,0,24,0">
+                        <Grid>
+                            <StackPanel x:Name="MenuBarPreviewLeft" x:FieldModifier="internal"
+                                        Orientation="Horizontal" Spacing="16" VerticalAlignment="Center" />
+                            <StackPanel x:Name="MenuBarPreviewRight" x:FieldModifier="internal"
+                                        Orientation="Horizontal" Spacing="16" HorizontalAlignment="Right"
+                                        VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                </Viewbox>
                 <Border CornerRadius="24" BorderThickness="1" BorderBrush="#1F000000" IsHitTestVisible="False" />
             </Grid>
         </Border>

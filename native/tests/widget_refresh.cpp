@@ -7,6 +7,8 @@ using atrium::RefitWidgetGrid;
 using atrium::ShouldSampleDisk;
 using atrium::WidgetGridSlot;
 using atrium::WidgetKind;
+using atrium::WidgetLocationConfig;
+using atrium::WidgetNeedsForecast;
 using atrium::WidgetNeedsMinuteRefresh;
 using atrium::WidgetSize;
 
@@ -22,6 +24,7 @@ TEST(WidgetRefreshTest, MinuteRefreshPolicy)
     const Case cases[] = {
         {WidgetKind::Clock, true, "Clock needs minute refresh"},
         {WidgetKind::Digital, true, "Digital needs minute refresh"},
+        {WidgetKind::WeatherCalendar, true, "The combined calendar rolls over at midnight"},
         {WidgetKind::Calendar, true, "Calendar needs minute refresh"},
         {WidgetKind::Battery, false, "Battery does not need minute refresh"},
         {WidgetKind::System, false, "System does not need minute refresh"},
@@ -34,6 +37,18 @@ TEST(WidgetRefreshTest, MinuteRefreshPolicy)
     };
     for (const Case& c : cases)
         EXPECT_EQ(WidgetNeedsMinuteRefresh(c.kind), c.expected) << c.name;
+}
+
+TEST(WidgetRefreshTest, ClockNeedsForecastOnlyToResolveMissingTimeZone)
+{
+    WidgetLocationConfig place;
+    EXPECT_FALSE(WidgetNeedsForecast(WidgetKind::Clock, place));
+    place.manual = true;
+    EXPECT_TRUE(WidgetNeedsForecast(WidgetKind::Digital, place));
+    place.timezone = L"Tokyo Standard Time";
+    EXPECT_FALSE(WidgetNeedsForecast(WidgetKind::Digital, place));
+    EXPECT_TRUE(WidgetNeedsForecast(WidgetKind::Weather, place));
+    EXPECT_TRUE(WidgetNeedsForecast(WidgetKind::WeatherCalendar, place));
 }
 
 TEST(WidgetRefreshTest, DiskSamplingCadence)

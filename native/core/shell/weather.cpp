@@ -354,6 +354,7 @@ private:
     std::atomic_bool quit_{false};
     HANDLE quitEvent_ = nullptr;
     std::wstring cachePath_, lastName_;
+    bool shared_ = true; // the shared place's cache, written by several sources
     Weather latest_;
     WeatherLocationOverride location_;
     uint64_t fetchGen_ = 0;
@@ -803,15 +804,18 @@ std::wstring WeatherCachePath()
     return path.substr(0, path.find_last_of(L'\\')) + L"\\weather.json";
 }
 
-WeatherSource::WeatherSource(HWND notify, UINT message) : WeatherSource(notify, message, nullptr) {}
+WeatherSource::WeatherSource(HWND notify, UINT message) : WeatherSource(notify, message, nullptr, WeatherCachePath(), true) {}
+WeatherSource::WeatherSource(HWND notify, UINT message, Fetcher fetcher) : WeatherSource(notify, message, std::move(fetcher), WeatherCachePath(), true) {}
+WeatherSource::WeatherSource(HWND notify, UINT message, std::wstring cachePath) : WeatherSource(notify, message, nullptr, std::move(cachePath), false) {}
 
-WeatherSource::WeatherSource(HWND notify, UINT message, Fetcher fetcher) : state_(std::make_shared<State>())
+WeatherSource::WeatherSource(HWND notify, UINT message, Fetcher fetcher, std::wstring cachePath, bool shared) : state_(std::make_shared<State>())
 {
+    state_->shared_ = shared;
     state_->notify_ = notify;
     state_->message_ = message;
     state_->fetcher_ = std::move(fetcher);
     if (!state_->fetcher_) {
-        state_->cachePath_ = WeatherCachePath();
+        state_->cachePath_ = std::move(cachePath);
         // The last forecast at once (stale is better than nothing while the first fetch runs).
         json::JsonObject o{nullptr};
         std::wstring text = ReadTextFile(state_->cachePath_);
@@ -852,9 +856,11 @@ void WeatherSource::SetLocation(const WeatherLocationOverride& location)
     HWND notify = nullptr;
     {
         std::lock_guard cg(CacheCoord().mu);
-        CacheCoord().latestLocation = location;
-        CacheCoord().latestEnglish = english;
-        CacheCoord().hasLocation = true;
+        if (state_->shared_) {
+            CacheCoord().latestLocation = location;
+            CacheCoord().latestEnglish = english;
+            CacheCoord().hasLocation = true;
+        }
         std::lock_guard g(state_->lock_);
         const bool cacheOk = WeatherCacheMatches(state_->latest_, location, english);
         if (location == state_->location_ && cacheOk)
@@ -1106,7 +1112,7 @@ bool WeatherSource::State::Fetch(bool english)
         std::lock_guard g(lock_);
         if (isStaleLocked())
             return false;
-        const bool cacheMatchesGlobal = !CacheCoord().hasLocation || (CacheCoord().latestLocation == loc && CacheCoord().latestEnglish == english);
+        const bool cacheMatchesGlobal = !shared_ || !CacheCoord().hasLocation || (CacheCoord().latestLocation == loc && CacheCoord().latestEnglish == english);
         if (cacheMatchesGlobal && !WriteTextFile(cachePath_, jsonText))
             Log(L"weather: could not write cache %s (%lu)", cachePath_.c_str(), GetLastError());
         Log(L"weather: %s %.0f° %s", w.city.c_str(), w.temp, WeatherCondition(w.code).c_str());

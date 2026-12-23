@@ -99,8 +99,13 @@ internal static partial class WidgetFaces
     internal static string CanonicalCity(string name) =>
         WorldCities.FirstOrDefault(c => c.Name == name || c.Legacy == name).Name ?? name;
 
+    internal static string[] CityNames => [.. WorldCities.Select(c => c.Name)];
+
+    // WidgetMetrics: the gauges a system widget shows.
+    internal static string[] MetricsOf(WidgetOptions options) => options.Metrics.Length > 0 ? options.Metrics : ["cpu", "memory", "disk"];
+
     // WidgetCities: the widget's own choice where it made one, else the defaults.
-    private static string[] CitiesOf(string kind, IReadOnlyList<string>? chosen)
+    internal static string[] CitiesOf(string kind, IReadOnlyList<string>? chosen)
     {
         string[] cities = kind == "digital" ? ["Tokyo", "London", "New York"] : ["Beijing", "Tokyo", "London", "New York"];
         for (int i = 0; i < cities.Length && chosen != null && i < chosen.Count; i++)
@@ -129,8 +134,10 @@ internal static partial class WidgetFaces
     }
 
     public static FrameworkElement Face(string kind, string size, bool darkInk, Brush? photo = null, string material = "glass",
-                                        IReadOnlyList<string>? cities = null, BarSettings? location = null)
+                                        DesktopWidget? widget = null, BarSettings? location = null)
     {
+        var options = widget?.Options ?? new();
+        string own = widget?.WeatherOf ?? "";
         var (w, h) = Size(size);
         var c = new Canvas { Width = w, Height = h, IsHitTestVisible = false };
         var p = material switch
@@ -158,10 +165,10 @@ internal static partial class WidgetFaces
                 Height = h,
                 RadiusX = Design.RadiusXl,
                 RadiusY = Design.RadiusXl,
-                Fill = kind == "weather" ? SkyBrush(location) : new SolidColorBrush(Colors.White),
+                Fill = kind == "weather" ? SkyBrush(own, location) : new SolidColorBrush(Colors.White),
             });
         }
-        var now = WidgetLocations.ResolvePreviewTime(location, PreviewClock.Utc, PreviewClock.Now, CachedUtcOffsetSeconds(location));
+        var now = WidgetLocations.ResolvePreviewTime(location, PreviewClock.Utc, PreviewClock.Now, CachedUtcOffsetSeconds(own, location));
         string? manualCity = WidgetLocations.DisplayCity(location, Loc.Chinese);
         switch (kind)
         {
@@ -170,7 +177,7 @@ internal static partial class WidgetFaces
                 break;
             case "clock":
                 {
-                    string[] names = CitiesOf(kind, cities);
+                    string[] names = CitiesOf(kind, options.Cities);
                     double colW = (w - 2 * Pad) / 4, r = 31;
                     for (int i = 0; i < 4; i++)
                     {
@@ -198,7 +205,7 @@ internal static partial class WidgetFaces
                     Text(c, dateText, Pad + 2, h - Pad - 20, Pad + leftW, h - Pad, Design.TypeBody, p.Text, 0, 0, p);
                     if (size == "small") break;
                     double x0 = Pad + leftW + 8, rowH = (h - 2 * Pad) / 3;
-                    string[] more = CitiesOf(kind, cities);
+                    string[] more = CitiesOf(kind, options.Cities);
                     for (int i = 0; i < 3; i++)
                     {
                         double y = Pad + rowH * i;
@@ -211,7 +218,7 @@ internal static partial class WidgetFaces
                     break;
                 }
             case "calendar":
-                Calendar(c, size, w, h, now, p);
+                Calendar(c, size, w, h, now, p, options.Lunar);
                 break;
             case "battery":
                 {
@@ -374,7 +381,7 @@ internal static partial class WidgetFaces
                     const double Edge = 16;
                     double top = Edge, icon;
                     int cols, rows;
-                    bool names = true;
+                    bool names = !options.HideNames;
                     if (kind == "deskfiles")
                     {
                         Text(c, Loc.T("Desktop Files"), Edge + 1, Edge - 2, w - Edge - 40, Edge + 16, Design.TypeBody, p.Sub, 2, 0, p);
@@ -401,7 +408,7 @@ internal static partial class WidgetFaces
                     {
                         cols = size == "small" ? 3 : 4;
                         icon = size == "small" ? 36 : size == "large" ? 48 : 40;
-                        names = size != "small";
+                        names &= size != "small";
                     }
                     double room = h - Edge - top;
                     rows = size == "small" && kind == "deskapps" ? 3 : Math.Max(1, (int)(room / (icon + (names ? 22 : 12))));
@@ -482,18 +489,35 @@ internal static partial class WidgetFaces
                 }
             case "system":
                 {
+                    string disk = options.Drive.Length > 0 ? Loc.F("Disk {0}", options.Drive[..1]) : Loc.T("Disk");
                     (string Name, double V, string Detail)[] g =
                     [
-                        ("CPU", 0.23, Loc.T("CPU")), (Loc.T("Memory"), 0.58, "9.2 / 16 GB"), (Loc.T("Disk"), 0.74, Loc.T("214 GB free")),
+                        .. MetricsOf(options).Select(m => m switch
+                        {
+                            "cpu" => ("CPU", 0.23, Loc.T("CPU")),
+                            "gpu" => ("GPU", 0.35, Loc.T("Graphics")),
+                            "memory" => (Loc.T("Memory"), 0.58, "9.2 / 16 GB"),
+                            _ => (disk, 0.74, Loc.T("214 GB free")),
+                        }),
                     ];
                     Color Col(double v) => v >= 0.9 ? p.Red : v >= 0.7 ? p.Orange : p.Green;
+                    if (size == "small" && g.Length == 1) // as the battery's
+                    {
+                        const double Ring = 44;
+                        double x = w / 2, y = h / 2 - 12;
+                        Arc(c, x, y, Ring, -90, 360, p.Track, 9, false);
+                        Arc(c, x, y, Ring, -90, 360 * g[0].V, Col(g[0].V), 9, true);
+                        Text(c, $"{Math.Round(g[0].V * 100)}%", x - Ring, y - 14, x + Ring, y + 14, Design.TypeTitle, p.Text, 2, 1, p);
+                        Text(c, g[0].Name, 0, y + Ring + 12, w, y + Ring + 34, Design.TypeBody, p.Text, 2, 1, p);
+                        break;
+                    }
                     if (size == "small")
                     {
                         Text(c, Loc.T("System"), Pad + 2, Pad - 2, w - Pad, Pad + 16, Design.TypeBody, p.Sub, 2, 0, p);
-                        double rowH = (h - 2 * Pad - 18) / 3;
-                        for (int i = 0; i < 3; i++)
+                        double rowH = (h - 2 * Pad - 18) / g.Length;
+                        for (int i = 0; i < g.Length; i++)
                         {
-                            double y = Pad + 18 + rowH * i;
+                            double y = Pad + 18 + rowH * i + (g.Length == 2 ? 8 : 0);
                             Text(c, g[i].Name, Pad + 2, y + 2, w / 2, y + 22, Design.TypeBody, p.Text, 2, 0, p);
                             Text(c, $"{Math.Round(g[i].V * 100)}%", w / 2, y + 2, w - Pad - 2, y + 22, Design.TypeBody, p.Text, 2, 2, p);
                             Fill(c, Pad + 2, y + 26, w - Pad - 2, y + 32, 3, p.Track);
@@ -501,8 +525,8 @@ internal static partial class WidgetFaces
                         }
                         break;
                     }
-                    double colW = (w - 2 * Pad) / 3, r = 34, cy = Pad + 6 + r;
-                    for (int i = 0; i < 3; i++)
+                    double colW = (w - 2 * Pad) / g.Length, r = 34, cy = Pad + 6 + r;
+                    for (int i = 0; i < g.Length; i++)
                     {
                         double cx = Pad + colW * (i + 0.5);
                         Arc(c, cx, cy, r, -90, 360, p.Track, 8, false);
@@ -570,7 +594,10 @@ internal static partial class WidgetFaces
                 c.Children.Add(new Rectangle { Width = w, Height = h, RadiusX = Design.RadiusXl, RadiusY = Design.RadiusXl, Fill = photo });
                 break;
             case "weather":
-                Weather(c, size, w, h, p, manualCity, location);
+                Weather(c, size, w, h, p, manualCity, own, location);
+                break;
+            case "weathercalendar":
+                WeatherCalendar(c, size, w, h, now, p, options.Lunar, manualCity, own, location);
                 break;
         }
         return c;
@@ -578,10 +605,10 @@ internal static partial class WidgetFaces
 
     // Keep a preview face while its displayed data is unchanged. This only invalidates an
     // existing render request; it does not add a clock or a polling timer to the gallery.
-    public static long Stamp(string kind) => kind switch
+    public static long Stamp(string kind, string own) => kind switch
     {
         "battery" => BatteryStamp(),
-        "clock" or "digital" or "weather" => WeatherStamp(),
+        "clock" or "digital" or "weather" or "weathercalendar" => WeatherStamp(own),
         _ => 0,
     };
 
@@ -667,7 +694,7 @@ internal static partial class WidgetFaces
 
     private static int Weekday(DateTime t) => ((int)t.DayOfWeek + 6) % 7; // 0 = Monday
 
-    private static void Calendar(Canvas c, string size, double w, double h, DateTime now, Pal p)
+    private static void Calendar(Canvas c, string size, double w, double h, DateTime now, Pal p, bool lunar)
     {
         int first = ((int)CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek + 6) % 7; // 0 = Monday
         var firstDay = new DateTime(now.Year, now.Month, 1);
@@ -675,8 +702,7 @@ internal static partial class WidgetFaces
         if (size == "large")
         {
             Text(c, Loc.T(Months[now.Month - 1]), Pad + 4, Pad, w / 2, Pad + 22, Design.TypeHeadline, p.Blue, 2, 0, p);
-            string lunarHeader = Loc.English ? $"{now.Year} · {LunarMonthDay(now)}" : $"{now.Year}年 · 农历{LunarMonthDay(now)}";
-            Text(c, lunarHeader, w / 2 - 40, Pad, w - Pad - 4, Pad + 22, Design.TypeFootnote, p.Sub, 0, 2, p);
+            Text(c, YearLine(now, lunar), w / 2 - 40, Pad, w - Pad - 4, Pad + 22, Design.TypeFootnote, p.Sub, 0, 2, p);
             double gx = Pad, cw = (w - 2 * Pad) / 7, y = Pad + 28;
             for (int i = 0; i < 7; i++)
                 Text(c, Loc.T(WeekShort[(first + i) % 7]), gx + i * cw, y, gx + (i + 1) * cw, y + 16, Design.TypeCaption, p.Sub, 2, 1, p);
@@ -691,7 +717,8 @@ internal static partial class WidgetFaces
                 if (today) Fill(c, cx - 18, y0 + 1, cx + 18, y0 + rh - 1, 10, p.Blue);
                 var ink = today ? p.OnAccent : weekend ? p.Sub : p.Text;
                 Text(c, d.ToString(), x0, y0, x0 + cw, y0 + rh * 0.56, Design.TypeBody, ink, 2, 1, p, halo: !today);
-                string label = DayLabel(new DateTime(now.Year, now.Month, d), out bool festival);
+                bool festival = false;
+                string label = lunar ? DayLabel(new DateTime(now.Year, now.Month, d), out festival) : "";
                 Text(c, label, x0, y0 + rh * 0.48, x0 + cw, y0 + rh - 5, Design.TypeCaption,
                     today ? A(p.OnAccent, 0.85) : festival ? p.Blue : p.Sub, 0, 1, p, halo: !today);
             }
@@ -700,20 +727,53 @@ internal static partial class WidgetFaces
         double leftW = size == "small" ? w - 2 * Pad : 126;
         Text(c, Loc.T(WeekLong[Weekday(now)]), Pad + 2, Pad, Pad + leftW, Pad + 20, Design.TypeBody, p.Blue, 2, 0, p);
         Text(c, now.Day.ToString(), Pad, Pad + 16, Pad + leftW, Pad + 80, Design.TypeHero, p.Text, 0, 0, p);
-        string todayLabel = DayLabel(now, out bool fest);
-        string lunarToday = Loc.English ? LunarMonthDay(now) : Loc.F("Lunar {0}", LunarMonthDay(now));
+        bool fest = false;
+        string todayLabel = lunar ? DayLabel(now, out fest) : "";
+        string lunarToday = !lunar ? Loc.T(Months[now.Month - 1]) : Loc.English ? LunarMonthDay(now) : Loc.F("Lunar {0}", LunarMonthDay(now));
         Text(c, lunarToday, Pad + 2, h - Pad - 40, Pad + leftW, h - Pad - 20, Design.TypeBody, p.Text, 2, 0, p);
         Text(c, fest ? todayLabel : (Loc.English ? $"{now.Year} {Loc.T(Months[now.Month - 1])}" : $"{now.Year}年{Loc.T(Months[now.Month - 1])}"),
              Pad + 2, h - Pad - 20, Pad + leftW, h - Pad, Design.TypeFootnote, fest ? p.Blue : p.Sub, 0, 0, p);
         if (size == "small") return;
-        double gx2 = Pad + leftW + 6, gw = w - Pad - gx2, cw2 = gw / 7;
-        Text(c, Loc.T(Months[now.Month - 1]), gx2 + 4, Pad - 1, gx2 + gw, Pad + 17, Design.TypeBody, p.Blue, 2, 0, p);
-        double yy = Pad + 20;
+        double left = Pad + leftW + 6;
+        CompactMonth(c, now, p, left, w - Pad - left, Pad, h, 17);
+    }
+
+    // CalendarLargeHead.
+    private static string YearLine(DateTime now, bool lunar) =>
+        !lunar ? now.Year.ToString() : Loc.English ? $"{now.Year} · {LunarMonthDay(now)}" : $"{now.Year}年 · 农历{LunarMonthDay(now)}";
+
+    // PaintWeatherCalendar: the weather beside the month, or over it with the next hours.
+    private static void WeatherCalendar(Canvas c, string size, double w, double h, DateTime now, Pal p, bool lunar, string? city,
+                                        string own, BarSettings? location)
+    {
+        var (cell, _) = Size("small");
+        if (size == "large")
+        {
+            double gap = h - 2 * cell, top = cell + gap;
+            Weather(c, "medium", w, cell, p, city, own, location);
+            Line(c, Pad, cell + gap / 2, w - Pad, cell + gap / 2, p.Track, 1);
+            CompactMonth(c, now, p, Pad, w - 2 * Pad, top, h, 22);
+            Text(c, YearLine(now, lunar), w / 2 - 40, top - 1, w - Pad - 4, top + 17, Design.TypeFootnote, p.Sub, 0, 2, p);
+            return;
+        }
+        Weather(c, "small", cell, h, p, city, own, location);
+        const double Left = Pad + 126 + 6; // the medium calendar's month
+        CompactMonth(c, now, p, Left, w - Pad - Left, Pad, h, 17);
+    }
+
+    // PaintCalendarCompactMonth: the weekdays and the days, today on a disc.
+    private static void CompactMonth(Canvas c, DateTime now, Pal p, double gx2, double gw, double top, double h, double maxRow)
+    {
+        int first = ((int)CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek + 6) % 7; // 0 = Monday
+        int lead = (Weekday(new DateTime(now.Year, now.Month, 1)) - first + 7) % 7, days = DateTime.DaysInMonth(now.Year, now.Month);
+        double cw2 = gw / 7;
+        Text(c, Loc.T(Months[now.Month - 1]), gx2 + 4, top - 1, gx2 + gw, top + 17, Design.TypeBody, p.Blue, 2, 0, p);
+        double yy = top + 20;
         for (int i = 0; i < 7; i++)
             Text(c, Loc.T(WeekShort[(first + i) % 7]), gx2 + i * cw2, yy, gx2 + (i + 1) * cw2, yy + 14, Design.TypeCaption, p.Sub, 2, 1, p);
         yy += 16;
         int rows2 = (lead + days + 6) / 7;
-        double rh2 = Math.Min(17, (h - Pad - yy) / rows2);
+        double rh2 = Math.Min(maxRow, (h - Pad - yy) / rows2);
         for (int d = 1; d <= days; d++)
         {
             int cell = lead + d - 1;

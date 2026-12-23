@@ -160,6 +160,7 @@ public sealed partial class MainWindow
     private void InitMenuBarPage()
     {
         MainMenuBar.MenuBarAppList.ItemsSource = _menuBarApps;
+        MainMenuBar.MenuBarStage.SizeChanged += (_, _) => RefreshMenuBarPreview();
         MainMenuBar.AddAppsButton.Click += OnAddMenuBarApps;
         MainMenuBar.MenuBarAppsDragCompleted += OnMenuBarAppsDragCompleted;
         MainMenuBar.MenuBarRunningOnlyToggled += OnMenuBarRunningOnlyToggled;
@@ -402,25 +403,38 @@ public sealed partial class MainWindow
     private void RefreshMenuBarPreview()
     {
         if (ContinuousCorners.Original(MainMenuBar.MenuBarStage) is not ImageBrush) MainMenuBar.MenuBarStage.Background = PhotoBrush();
+        FillMenuBar(MainMenuBar.MenuBarPreviewStrip, MainMenuBar.MenuBarPreviewLeft, MainMenuBar.MenuBarPreviewRight);
+        double need = 3 * 24; // the strip's paddings, and as much between its two sides
+        foreach (var side in new[] { MainMenuBar.MenuBarPreviewLeft, MainMenuBar.MenuBarPreviewRight })
+        {
+            side.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            need += side.DesiredSize.Width;
+        }
+        MainMenuBar.MenuBarPreviewStrip.Width = Math.Max(need, MainMenuBar.MenuBarStage.ActualWidth);
+    }
+
+    private void FillMenuBar(Border strip, StackPanel left, StackPanel right)
+    {
+        strip.Tag = Loc.Verbatim; // its words are the menu bar's own: CPU stays CPU
         string style = CurrentSettings.MenuBarStyle;
         if (style == "system") style = SystemUsesLight() ? "light" : "dark";
         bool light = style == "light";
-        MainMenuBar.MenuBarPreviewStrip.Background = new SolidColorBrush(style switch
+        strip.Background = new SolidColorBrush(style switch
         {
             "light" => PanelInk.WithAlpha(Design.ColorAcrylic.Light, 0xB8 / 255.0),
             "dark" => PanelInk.WithAlpha(Design.ColorAcrylic.Dark, 0x99 / 255.0),
             _ => Colors.Transparent,
         });
         var ink = MenuBarInk(light, Design.InkText);
-        MainMenuBar.MenuBarPreviewLeft.Children.Clear();
+        left.Children.Clear();
         if (CurrentSettings.MenuBarItems.Contains("atrium"))
-            MainMenuBar.MenuBarPreviewLeft.Children.Add(MenuBarText("Atrium", ink, "TitleFont"));
+            left.Children.Add(MenuBarText("Atrium", ink, "TitleFont"));
         foreach (string id in MenuBarLeftButtons.Where(CurrentSettings.MenuBarItems.Contains))
-            MainMenuBar.MenuBarPreviewLeft.Children.Add(MenuBarText(Loc.T(id == "settings" ? "Settings" : "Files"), ink));
-        MainMenuBar.MenuBarPreviewRight.Children.Clear();
+            left.Children.Add(MenuBarText(Loc.T(id == "settings" ? "Settings" : "Files"), ink));
+        right.Children.Clear();
         foreach (var vm in _menuBarApps.Where(v => v.Icon != null)) // the kept apps, left of the entries
         {
-            MainMenuBar.MenuBarPreviewRight.Children.Add(new Image
+            right.Children.Add(new Image
             {
                 Source = vm.PreviewIcon(ink, CurrentSettings.MenuBarMonochrome),
                 Height = Design.IconSmCircle,
@@ -431,7 +445,7 @@ public sealed partial class MainWindow
         foreach (string id in CurrentSettings.MenuBarItems.Where(id => id is not ("atrium" or "settings" or "files")))
         {
             if (id != "spotlight" || CurrentSettings.Spotlight)
-                MainMenuBar.MenuBarPreviewRight.Children.Add(MenuBarEntry(id, light));
+                right.Children.Add(MenuBarEntry(id, light));
         }
     }
 
@@ -509,7 +523,7 @@ public sealed partial class MainWindow
                 Canvas.SetLeft(ime, imeW / 2);
                 Canvas.SetTop(ime, Design.IconSmBox / 2);
                 return imeBox;
-            case "clock": return MenuBarText(DateTime.Now.ToString(Loc.English ? "ddd MMM d  h:mm tt" : "M月d日 ddd  HH:mm", Loc.DateCulture), ink);
+            case "clock": return MenuBarText(PreviewClock.Now.ToString(Loc.English ? "ddd MMM d  h:mm tt" : "M月d日 ddd  HH:mm", Loc.DateCulture), ink);
             case "weather":
                 row.Children.Add(IconBox(SunGlyph(Design.IconSmCircle / 0.86, ink), Design.IconSmCircle)); // the rays span 0.86 of the sun's box
                 row.Children.Add(MenuBarText("23°", ink));
