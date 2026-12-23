@@ -1,6 +1,7 @@
 #include "motion.h"
 #include "settings.h"
 #include "shell/displays.h"
+#include "shell/monitor_history.h"
 #include "shell/quota_monitor.h"
 #include "shell/rustdesk_session.h"
 #include "shell/uu_session.h"
@@ -365,7 +366,7 @@ TEST(DisplaySettingsTest, QuotaResponseAndSettings)
     EXPECT_FALSE(ParseQuotaResponse(R"({"success":true,"data":{"used_quota":5}})", credits));
     EXPECT_FALSE(ParseQuotaResponse("{broken", credits));
     Settings quota;
-    quota.quotaUrl = L"http://10.2.1.176:3000/api/user/self";
+    quota.quotaUrl = L"http://127.0.0.1:3000/api/user/self";
     quota.quotaToken = L"tok";
     quota.quotaUser = L"77";
     Settings parsed;
@@ -373,6 +374,227 @@ TEST(DisplaySettingsTest, QuotaResponseAndSettings)
     EXPECT_EQ(parsed.quotaUrl, quota.quotaUrl);
     EXPECT_EQ(parsed.quotaToken, quota.quotaToken);
     EXPECT_EQ(parsed.quotaUser, quota.quotaUser);
+
+    QuotaAccount account;
+    EXPECT_TRUE(ParseQuotaAccount(
+        R"({"data":{"dept_name":"QA","display_name":"Alice","group":"default","quota":143539178,"used_quota":654162444},"success":true})", account));
+    EXPECT_DOUBLE_EQ(account.quota, 143539178.0);
+    EXPECT_DOUBLE_EQ(account.usedQuota, 654162444.0);
+    EXPECT_EQ(account.displayName, L"Alice");
+    EXPECT_EQ(account.group, L"default");
+    EXPECT_EQ(account.deptName, L"QA");
+
+    int total = 0;
+    std::vector<QuotaLogEntry> recent;
+    const std::string logsBody =
+        R"({"data":{"items":[{"id":901,"created_at":1797929721,"model_name":"deepseek","token_name":"dsh","quota":103691,"prompt_tokens":3799,"completion_tokens":8210,"use_time":47,"other":"{\"frt\":3241,\"cache_tokens\":29696,\"matched_tier\":\"peak\"}"}],"total":420},"success":true})";
+    EXPECT_TRUE(ParseQuotaLogs(logsBody, total, recent, 4));
+    EXPECT_EQ(total, 420);
+    ASSERT_EQ(recent.size(), 1u);
+    EXPECT_EQ(recent[0].id, 901);
+    EXPECT_EQ(recent[0].model, L"deepseek");
+    EXPECT_EQ(recent[0].promptTokens, 3799);
+    EXPECT_EQ(recent[0].completionTokens, 8210);
+    EXPECT_EQ(recent[0].cachedTokens, 29696);
+    EXPECT_EQ(recent[0].useTimeSec, 47);
+    EXPECT_EQ(recent[0].firstTokenMs, 3241);
+    EXPECT_EQ(recent[0].createdAt, 1797929721LL);
+    EXPECT_EQ(QuotaApiBase(L"http://127.0.0.1:3000/api/user/self"), L"http://127.0.0.1:3000");
+    EXPECT_EQ(QuotaApiBase(L"https://api.example.com/"), L"https://api.example.com");
+
+    QuotaUsage usage;
+    usage.days[6].dateKey = QuotaLocalDateKey(0);
+    usage.days[6].sent[10] = 100;
+    usage.days[6].received[10] = 20;
+    usage.days[6].cached[10] = 300;
+    const QuotaTokenTotals totals = QuotaDayTotals(usage.days[6]);
+    EXPECT_EQ(totals.sent, 100);
+    EXPECT_EQ(totals.received, 20);
+    EXPECT_EQ(totals.cached, 300);
+    EXPECT_EQ(totals.Total(), 420);
+    usage.days[0].dateKey = 12345; // a day outside the window is dropped when the cache is aligned
+    usage.days[0].sent[1] = 999;
+    QuotaAlignUsage(usage);
+    EXPECT_EQ(usage.anchorDate, QuotaLocalDateKey(0));
+    EXPECT_EQ(usage.days[0].dateKey, QuotaLocalDateKey(6));
+    EXPECT_EQ(usage.days[0].sent[1], 0);
+    EXPECT_EQ(usage.days[6].dateKey, QuotaLocalDateKey(0));
+    EXPECT_EQ(QuotaUsageTotals(usage).Total(), 420);
+
+    wchar_t tempDir[MAX_PATH] = {};
+    if (GetTempPathW(MAX_PATH, tempDir)) {
+        const std::wstring cachePath = std::wstring(tempDir) + L"atrium_quota_test_cache.txt";
+        EXPECT_TRUE(SaveQuotaUsageCache(cachePath, L"http://127.0.0.1:3000|77", usage));
+        QuotaUsage loaded;
+        EXPECT_TRUE(LoadQuotaUsageCache(cachePath, L"http://127.0.0.1:3000|77", loaded));
+        EXPECT_EQ(loaded.days[6].sent[10], 100);
+        EXPECT_EQ(loaded.days[6].received[10], 20);
+        EXPECT_EQ(loaded.days[6].cached[10], 300);
+        EXPECT_FALSE(LoadQuotaUsageCache(cachePath, L"other", loaded));
+        DeleteFileW(cachePath.c_str());
+    }
+}
+
+TEST(DisplaySettingsTest, MonitorHistoryRecordsAndAggregates)
+{
+    wchar_t tempDir[MAX_PATH] = {};
+    const bool haveTemp = GetTempPathW(MAX_PATH, tempDir) != 0;
+    const std::wstring path = haveTemp ? std::wstring(tempDir) + L"atrium_monitor_history_test.txt" : std::wstring();
+    if (haveTemp)
+        DeleteFileW(path.c_str());
+    MonitorHistory history;
+    if (haveTemp)
+        history.SetStoragePath(path);
+    const long long t0 = 1735689600; // a whole minute, aligned to 10 s
+    EXPECT_FALSE(history.NetworkSummary(MonitorRange::OneMinute, t0).any);
+    EXPECT_FALSE(history.SystemSummary(MonitorRange::TenMinutes, t0).any);
+    for (int i = 0; i < 3; ++i) {
+        history.RecordNetwork(1000.0 * (i + 1), 100.0 * (i + 1), t0 + i);
+        history.RecordSystem(10 * (i + 1), i == 2 ? -1 : 20, 30 + i, t0 + i);
+    }
+    // Duplicate timestamps and clock back-steps are ignored.
+    history.RecordNetwork(999999.0, 999999.0, t0 + 2);
+    history.RecordSystem(99, 99, 99, t0 + 2);
+
+    // The one-minute view reads the live one-second samples.
+    const NetworkHistorySummary net = history.NetworkSummary(MonitorRange::OneMinute, t0 + 2);
+    EXPECT_TRUE(net.any);
+    EXPECT_DOUBLE_EQ(net.downNow, 3000.0);
+    EXPECT_DOUBLE_EQ(net.upNow, 300.0);
+    EXPECT_DOUBLE_EQ(net.downPeak, 3000.0);
+    EXPECT_DOUBLE_EQ(net.upPeak, 300.0);
+    EXPECT_NEAR(net.downAvg, 2000.0, 1e-6);
+    EXPECT_NEAR(net.upAvg, 200.0, 1e-6);
+    const SystemHistorySummary sys = history.SystemSummary(MonitorRange::OneMinute, t0 + 2);
+    EXPECT_TRUE(sys.any);
+    EXPECT_TRUE(sys.gpuAny);
+    EXPECT_DOUBLE_EQ(sys.cpuNow, 30.0);
+    EXPECT_DOUBLE_EQ(sys.gpuNow, -1.0); // the newest sample had no GPU reading
+    EXPECT_DOUBLE_EQ(sys.ramNow, 32.0);
+    EXPECT_DOUBLE_EQ(sys.cpuPeak, 30.0);
+    EXPECT_DOUBLE_EQ(sys.ramPeak, 32.0);
+    EXPECT_NEAR(sys.cpuAvg, 20.0, 1e-6);
+    EXPECT_NEAR(sys.ramAvg, 31.0, 1e-6);
+    EXPECT_NEAR(sys.gpuAvg, 20.0, 1e-6);
+    EXPECT_NEAR(sys.gpuPeak, 20.0, 1e-6);
+    const NetworkHistorySeries minuteSeries = history.NetworkSeries(MonitorRange::OneMinute, t0 + 2);
+    EXPECT_EQ(minuteSeries.end, t0 + 2);
+    EXPECT_EQ(minuteSeries.start, t0 + 2 - 59);
+    ASSERT_EQ(minuteSeries.points.size(), 60u);
+    EXPECT_TRUE(minuteSeries.points.back().valid);
+    EXPECT_DOUBLE_EQ(minuteSeries.points.back().down, 3000.0);
+    const SystemHistorySeries minuteSys = history.SystemSeries(MonitorRange::OneMinute, t0 + 2);
+    ASSERT_EQ(minuteSys.points.size(), 60u);
+    EXPECT_TRUE(minuteSys.points.back().valid);
+    EXPECT_DOUBLE_EQ(minuteSys.points.back().cpu, 30.0);
+    EXPECT_TRUE(std::isnan(minuteSys.points.back().gpu));
+
+    // Longer views only show closed ten-second buckets, not the live partial one.
+    EXPECT_FALSE(history.NetworkSummary(MonitorRange::TenMinutes, t0 + 2).any);
+
+    // A sample in the next ten-second bucket closes the first one.
+    history.RecordNetwork(500.0, 50.0, t0 + 10);
+    history.RecordSystem(40, 50, 60, t0 + 10);
+    const NetworkHistorySummary ten = history.NetworkSummary(MonitorRange::TenMinutes, t0 + 10);
+    EXPECT_TRUE(ten.any);
+    EXPECT_DOUBLE_EQ(ten.downNow, 500.0);
+    EXPECT_DOUBLE_EQ(ten.downPeak, 3000.0);
+    EXPECT_DOUBLE_EQ(ten.upPeak, 300.0);
+    EXPECT_NEAR(ten.downAvg, 2000.0, 1e-6);
+    EXPECT_NEAR(ten.upAvg, 200.0, 1e-6);
+    const SystemHistorySummary tenSys = history.SystemSummary(MonitorRange::TenMinutes, t0 + 10);
+    EXPECT_TRUE(tenSys.any);
+    EXPECT_TRUE(tenSys.gpuAny);
+    EXPECT_DOUBLE_EQ(tenSys.cpuNow, 40.0);
+    EXPECT_DOUBLE_EQ(tenSys.gpuNow, 50.0);
+    EXPECT_DOUBLE_EQ(tenSys.ramNow, 60.0);
+    EXPECT_DOUBLE_EQ(tenSys.cpuPeak, 30.0);
+    EXPECT_DOUBLE_EQ(tenSys.gpuPeak, 20.0);
+    EXPECT_DOUBLE_EQ(tenSys.ramPeak, 32.0);
+    EXPECT_NEAR(tenSys.cpuAvg, 20.0, 1e-6);
+    EXPECT_NEAR(tenSys.ramAvg, 31.0, 1e-6);
+    EXPECT_NEAR(tenSys.gpuAvg, 20.0, 1e-6);
+    const NetworkHistorySeries tenSeries = history.NetworkSeries(MonitorRange::TenMinutes, t0 + 10);
+    ASSERT_EQ(tenSeries.points.size(), 60u);
+    EXPECT_TRUE(tenSeries.points.back().valid);
+    EXPECT_NEAR(tenSeries.points.back().down, 2000.0, 1e-3);
+    EXPECT_EQ(tenSeries.points.back().time, t0 + 5);
+    const SystemHistorySeries tenSysSeries = history.SystemSeries(MonitorRange::TenMinutes, t0 + 10);
+    ASSERT_EQ(tenSysSeries.points.size(), 60u);
+    EXPECT_TRUE(tenSysSeries.points.back().valid);
+    EXPECT_NEAR(tenSysSeries.points.back().cpu, 20.0, 1e-3);
+    EXPECT_NEAR(tenSysSeries.points.back().gpu, 20.0, 1e-3);
+
+    // Once a bucket is closed its point never changes again.
+    history.RecordNetwork(100.0, 10.0, t0 + 30);
+    history.RecordSystem(5, 5, 5, t0 + 30);
+    history.RecordNetwork(100.0, 10.0, t0 + 40);
+    history.RecordSystem(5, 5, 5, t0 + 40);
+    const NetworkHistorySeries tenLater = history.NetworkSeries(MonitorRange::TenMinutes, t0 + 40);
+    bool foundClosed = false;
+    for (const NetworkHistoryPoint& p : tenLater.points) {
+        if (p.time == t0 + 5) {
+            foundClosed = true;
+            EXPECT_TRUE(p.valid);
+            EXPECT_NEAR(p.down, 2000.0, 1e-3);
+        }
+    }
+    EXPECT_TRUE(foundClosed);
+
+    // The thirty-minute view aggregates complete three-bucket groups.
+    const NetworkHistorySummary thirty = history.NetworkSummary(MonitorRange::ThirtyMinutes, t0 + 40);
+    EXPECT_TRUE(thirty.any);
+    EXPECT_DOUBLE_EQ(thirty.downPeak, 3000.0);
+    EXPECT_NEAR(thirty.downAvg, 1625.0, 1e-3); // (3 * 2000 + 500) / 4
+    const SystemHistorySummary thirtySys = history.SystemSummary(MonitorRange::ThirtyMinutes, t0 + 40);
+    EXPECT_TRUE(thirtySys.any);
+    EXPECT_NEAR(thirtySys.cpuAvg, 25.0, 1e-3); // (3 * 20 + 40) / 4
+    EXPECT_NEAR(thirtySys.gpuAvg, 30.0, 1e-3); // (2 * 20 + 50) / 3
+    EXPECT_DOUBLE_EQ(thirtySys.cpuPeak, 40.0);
+    const NetworkHistorySeries thirtySeries = history.NetworkSeries(MonitorRange::ThirtyMinutes, t0 + 40);
+    ASSERT_EQ(thirtySeries.points.size(), 60u);
+    EXPECT_TRUE(thirtySeries.points.back().valid);
+    EXPECT_EQ(thirtySeries.points.back().time, t0 + 15);
+    EXPECT_NEAR(thirtySeries.points.back().down, 1625.0, 1e-3);
+
+    // The one-hour view aggregates complete one-minute groups.
+    history.RecordNetwork(100.0, 10.0, t0 + 50);
+    history.RecordSystem(5, 5, 5, t0 + 50);
+    history.RecordNetwork(100.0, 10.0, t0 + 60);
+    history.RecordSystem(5, 5, 5, t0 + 60);
+    const NetworkHistorySummary hour = history.NetworkSummary(MonitorRange::OneHour, t0 + 60);
+    EXPECT_TRUE(hour.any);
+    EXPECT_DOUBLE_EQ(hour.downPeak, 3000.0);
+    EXPECT_DOUBLE_EQ(hour.downNow, 100.0);
+    const SystemHistorySummary hourSys = history.SystemSummary(MonitorRange::OneHour, t0 + 60);
+    EXPECT_TRUE(hourSys.any);
+    EXPECT_TRUE(hourSys.gpuAny);
+    const NetworkHistorySeries hourSeries = history.NetworkSeries(MonitorRange::OneHour, t0 + 60);
+    ASSERT_EQ(hourSeries.points.size(), 60u);
+    EXPECT_TRUE(hourSeries.points.back().valid);
+    EXPECT_EQ(hourSeries.points.back().time, t0 + 30);
+
+    if (haveTemp) {
+        // Closed buckets reload from disk, while the live one-minute samples were never written.
+        MonitorHistory reloaded;
+        reloaded.SetStoragePath(path);
+        EXPECT_FALSE(reloaded.NetworkSummary(MonitorRange::OneMinute, t0 + 60).any);
+        const SystemHistorySeries reloadedSys = reloaded.SystemSeries(MonitorRange::TenMinutes, t0 + 60);
+        bool found = false;
+        for (const SystemHistoryPoint& p : reloadedSys.points) {
+            if (p.time == t0 + 5) {
+                found = true;
+                EXPECT_TRUE(p.valid);
+                EXPECT_NEAR(p.cpu, 20.0, 1e-3);
+                EXPECT_NEAR(p.gpu, 20.0, 1e-3);
+            }
+        }
+        EXPECT_TRUE(found);
+        const NetworkHistorySummary reloadedHour = reloaded.NetworkSummary(MonitorRange::OneHour, t0 + 60);
+        EXPECT_TRUE(reloadedHour.any);
+        EXPECT_DOUBLE_EQ(reloadedHour.downPeak, 3000.0);
+        DeleteFileW(path.c_str());
+    }
 }
 
 TEST(DisplaySettingsTest, WeChatReadDbSetting)

@@ -13,6 +13,7 @@
 #include "shell/rustdesk_session.h"
 #include "shell/uu_session.h"
 #include "shell/messengers.h"
+#include "shell/monitor_history.h"
 #include "shell/system_status.h"
 
 #include <windows.h>
@@ -33,6 +34,8 @@ namespace atrium {
 class Bar;
 class CalendarPanel;
 class ControlCenter;
+class MonitorCard;
+class QuotaCard;
 class DesktopAgentClient;
 class DesktopIconAvoider;
 class DesktopWidgets;
@@ -137,6 +140,9 @@ struct AppState {
     std::unique_ptr<ExtrasHost> extras; // Launchpad, the now-playing entry, the folder stack
     std::unique_ptr<ControlCenter> control;
     std::unique_ptr<CalendarPanel> calendar;
+    std::unique_ptr<QuotaCard> quotaCard;
+    MonitorHistory monitorHistory;
+    std::unique_ptr<MonitorCard> monitorCard;
     std::unique_ptr<DesktopWidgets> widgets;
     std::unique_ptr<DesktopIconAvoider> desktopIcons; // desktopIconsAvoid; made when first turned on
     std::unique_ptr<SystemChrome> chrome;

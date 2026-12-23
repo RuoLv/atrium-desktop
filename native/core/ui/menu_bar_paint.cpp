@@ -276,7 +276,7 @@ int MenuBar::ItemAt(POINT px) const
     for (size_t i = 0; i < items_.size(); ++i)
         if (x >= items_[i].left && x < items_[i].right) {
             const auto& k = items_[i].key;
-            return (k == L"#battery" || k == L"#sysmon" || k == L"#quota" || k == L"#app-hole") ? -1 : int(i); // display-only entries
+            return (k == L"#battery" || k == L"#app-hole") ? -1 : int(i); // display-only entries
         }
     return -1;
 }
@@ -1193,6 +1193,10 @@ void MenuBar::Press(int index)
         onWeather(anchor, rect_);
     else if (key == L"#netspeed" && onNetSpeed)
         onNetSpeed(anchor, rect_);
+    else if (key == L"#sysmon" && onSysMon)
+        onSysMon(anchor, rect_);
+    else if (key == L"#quota" && onQuota)
+        onQuota(anchor, rect_);
     else if (key == L"#ime" && onIme)
         onIme();
 }

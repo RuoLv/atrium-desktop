@@ -484,7 +484,7 @@ public:
     void CancelAppDrop();
 
     // The control centre, or its Wi-Fi, Bluetooth, weather or network page alone.
-    std::function<void(RECT anchor, RECT bar)> onControl, onWifi, onBluetooth, onWeather, onNetSpeed, onClock, onTray, onNowPlaying;
+    std::function<void(RECT anchor, RECT bar)> onControl, onWifi, onBluetooth, onWeather, onNetSpeed, onSysMon, onClock, onTray, onNowPlaying, onQuota;
     std::function<void()> onIme, onAtrium, onSettings, onFiles, onSpotlight;
     // The weather the entry shows, and when it changes (the weather page follows it).
     const Weather& CurrentWeather() const { return weather_; }
@@ -494,6 +494,7 @@ public:
     std::function<void(NetworkMonitor&)> sampleNetwork;
     std::function<void()> onNetSampled;
     std::function<void(const MenuBarSysMon& usage)> onSysMonChanged;
+    std::function<void(const MenuBarSysMon& usage)> onSysMonSampled;
     std::function<void(const QuotaReading& quota)> onQuotaChanged;
     std::function<void(const PinnedApp& app)> onApp; // a kept app: to its window, or started
     std::function<bool(size_t from, size_t to)> onAppReorder; // final pin index; saves and synchronously applies the new order

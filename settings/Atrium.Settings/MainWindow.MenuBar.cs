@@ -191,7 +191,7 @@ public sealed partial class MainWindow
         }
         SideMenuBar.QuotaUrlBox.PlaceholderText = "http://host:3000/api/user/self";
         SideMenuBar.QuotaTokenBox.PlaceholderText = "Bearer token";
-        SideMenuBar.QuotaUserBox.PlaceholderText = "new-api-user (e.g. 77)";
+        SideMenuBar.QuotaUserBox.PlaceholderText = "new-api-user";
         SideMenuBar.QuotaUrlBox.TextChanged += OnQuotaFieldChanged;
         SideMenuBar.QuotaTokenBox.TextChanged += OnQuotaFieldChanged;
         SideMenuBar.QuotaUserBox.TextChanged += OnQuotaFieldChanged;

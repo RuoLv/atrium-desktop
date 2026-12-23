@@ -14,6 +14,8 @@
 #include "ui/control_center.h"
 #include "ui/glass_menu.h"
 #include "ui/desktop_widgets.h"
+#include "ui/monitor_card.h"
+#include "ui/quota_card.h"
 #include "ui/menu_bar.h"
 #include "ui/notifications.h"
 #include "ui/tray_panel.h"
@@ -199,7 +201,11 @@ void ConfigureMenuBarSources(MenuBar& bar)
         else
             net.Sample();
     };
-    bar.onNetSampled = [] {
+    bar.onNetSampled = [&bar] {
+        const MenuBarNetSpeed speed = bar.CurrentNetSpeed();
+        g_app.monitorHistory.RecordNetwork(speed.downBps, speed.upBps);
+        if (g_app.monitorCard)
+            g_app.monitorCard->OnSample(MonitorCard::Mode::Network);
         if (g_app.control && g_app.control->Visible() && g_app.menuBar)
             g_app.control->SetNetwork(g_app.menuBar->CurrentNetwork());
     };
@@ -207,7 +213,14 @@ void ConfigureMenuBarSources(MenuBar& bar)
         for (const auto& secondary : g_app.secondaryMenuBars)
             secondary->SetSysMon(usage);
     };
+    bar.onSysMonSampled = [](const MenuBarSysMon& usage) {
+        g_app.monitorHistory.RecordSystem(usage.cpu, usage.gpu, usage.ram);
+        if (g_app.monitorCard)
+            g_app.monitorCard->OnSample(MonitorCard::Mode::System);
+    };
     bar.onQuotaChanged = [](const QuotaReading& quota) {
+        if (g_app.quotaCard)
+            g_app.quotaCard->SetQuota(quota);
         for (const auto& secondary : g_app.secondaryMenuBars)
             secondary->SetQuota(quota);
     };
@@ -270,6 +283,7 @@ void ConfigureMenuBar(MenuBar& bar)
             g_app.control->CurrentPanel() == ControlCenter::Panel::Bluetooth);
     };
     bar.onClock = [&bar](RECT anchor, RECT strip) { TogglePanel(*g_app.calendar, bar, [&] { g_app.calendar->Open(anchor, strip); }); };
+    bar.onQuota = [&bar](RECT anchor, RECT strip) { TogglePanel(*g_app.quotaCard, bar, [&] { g_app.quotaCard->Open(anchor, strip, bar.CurrentQuota()); }); };
     // The bar's tray and now-playing entries: the same panel and card, below the clicked menu bar.
     bar.onTray = [&bar](RECT anchor, RECT strip) {
         if (g_app.trayPanel)
@@ -334,14 +348,18 @@ void ConfigureMenuBar(MenuBar& bar)
             g_app.control->CurrentPanel() == ControlCenter::Panel::Weather);
     };
     bar.onNetSpeed = [&bar](RECT anchor, RECT strip) {
+        if (!g_app.monitorCard)
+            return;
         TogglePanel(
-            *g_app.control, bar,
-            [&] {
-                if (g_app.menuBar)
-                    g_app.control->SetNetwork(g_app.menuBar->CurrentNetwork());
-                g_app.control->Open(anchor, strip, ControlCenter::Panel::Network);
-            },
-            g_app.control->CurrentPanel() == ControlCenter::Panel::Network);
+            *g_app.monitorCard, bar, [&] { g_app.monitorCard->Open(MonitorCard::Mode::Network, anchor, strip); },
+            g_app.monitorCard->Visible() && g_app.monitorCard->CurrentMode() == MonitorCard::Mode::Network);
+    };
+    bar.onSysMon = [&bar](RECT anchor, RECT strip) {
+        if (!g_app.monitorCard)
+            return;
+        TogglePanel(
+            *g_app.monitorCard, bar, [&] { g_app.monitorCard->Open(MonitorCard::Mode::System, anchor, strip); },
+            g_app.monitorCard->Visible() && g_app.monitorCard->CurrentMode() == MonitorCard::Mode::System);
     };
     ConfigureMenuBarSources(bar);
     bar.onSpotlight = [&bar] {
@@ -357,7 +375,8 @@ void ConfigureMenuBar(MenuBar& bar)
     };
     bar.onIme = ToggleIme;
     bar.keepShown = [&bar] {
-        return g_app.activeMenuBar == &bar && (g_app.control->Visible() || g_app.calendar->Visible() ||
+        return g_app.activeMenuBar == &bar && (g_app.control->Visible() || g_app.calendar->Visible() || (g_app.quotaCard && g_app.quotaCard->Visible()) ||
+                                               (g_app.monitorCard && g_app.monitorCard->Visible()) ||
                                                (g_app.trayPanel && (g_app.trayPanel->Visible() || g_app.trayPanel->MenuSessionActive())) ||
                                                g_app.menu->Visible() || (g_app.extras && g_app.extras->AnyPopupVisible()));
     };
@@ -496,6 +515,8 @@ void SyncMenuBars(const Settings& settings, bool refresh)
     const bool primaryChanged = !targets.empty() && g_app.menuBar->SetDisplayOverride(targets.front());
     g_app.menuBar->SetWeatherLocation(weatherLoc);
     g_app.menuBar->SetQuotaConfig(settings.quotaUrl, settings.quotaToken, settings.quotaUser);
+    if (g_app.quotaCard)
+        g_app.quotaCard->SetConfig(settings.quotaUrl, settings.quotaToken, settings.quotaUser);
     if (refresh || primaryChanged)
         g_app.menuBar->RefreshDisplays();
     auto items = settings.menuBarItems;

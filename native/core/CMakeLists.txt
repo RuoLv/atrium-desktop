@@ -143,6 +143,8 @@ add_library(atrium_core_lib STATIC
     ui/tray_panel.cpp
     ui/tray_panel_popup.cpp
     ui/calendar_panel.cpp
+    ui/quota_card.cpp
+    ui/monitor_card.cpp
     ui/control_center.cpp
     ui/control_center_paint.cpp
     ui/control_connections.cpp
@@ -193,6 +195,7 @@ add_library(atrium_core_lib STATIC
     shell/bluetooth_audio.cpp
     shell/bluetooth_batteries.cpp
     shell/network_monitor.cpp
+    shell/monitor_history.cpp
     shell/quota_monitor.cpp
     shell/system_monitor.cpp
     shell/logon_task.cpp

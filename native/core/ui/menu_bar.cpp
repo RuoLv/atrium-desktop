@@ -450,9 +450,14 @@ void MenuBar::UpdateSources()
             quotaThread_ = std::thread([hwnd = surface_.Hwnd(), quit = quotaQuit_, url = quotaUrl_, token = quotaToken_, user = quotaUser_] {
                 for (;;) {
                     QuotaReading next;
-                    if (double credits = 0; ParseQuotaResponse(FetchQuotaBody(url, token, user, quit), credits)) {
+                    if (QuotaAccount account; ParseQuotaAccount(FetchQuotaBody(url, token, user, quit), account)) {
                         next.ok = true;
-                        next.credits = credits;
+                        next.credits = account.quota / kQuotaCreditsPerUnit;
+                        next.usedCredits = account.usedQuota / kQuotaCreditsPerUnit;
+                        next.displayName = account.displayName;
+                        next.username = account.username;
+                        next.group = account.group;
+                        next.deptName = account.deptName;
                     }
                     if (WaitForSingleObject(quit, 0) == WAIT_OBJECT_0)
                         break;
@@ -1160,6 +1165,8 @@ bool MenuBar::HandleStateMessage(UINT m, WPARAM w, LPARAM l)
     }
     if (m == kMsgSysMon) {
         const MenuBarSysMon next{int(w & 0xFF), int(l), int((w >> 8) & 0xFF)};
+        if (onSysMonSampled)
+            onSysMonSampled(next);
         if (next != sysMon_) {
             const bool gpuVisChanged = (next.gpu >= 0) != (sysMon_.gpu >= 0);
             sysMon_ = next;

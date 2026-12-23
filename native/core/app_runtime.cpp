@@ -37,6 +37,8 @@
 #include "shell/win_key.h"
 #include "ui/calendar_panel.h"
 #include "ui/control_center.h"
+#include "ui/monitor_card.h"
+#include "ui/quota_card.h"
 #include "ui/desktop_widgets.h"
 #include "ui/genie_minimize.h"
 #include "ui/glass_menu.h"
@@ -629,6 +631,9 @@ void InitializeSubsystems(HINSTANCE instance, Settings& settings)
     g_app.control->onChanged = UpdateStatus, g_app.control->onStage = SetStageManager;
     g_app.start->onStatusRequest = UpdateStatus;
     g_app.calendar = std::make_unique<CalendarPanel>(instance);
+    g_app.quotaCard = std::make_unique<QuotaCard>(instance);
+    g_app.monitorHistory.SetStoragePath(DataDirectory() + L"\\monitor_history.txt");
+    g_app.monitorCard = std::make_unique<MonitorCard>(instance, &g_app.monitorHistory);
     InitializeMenuBar(instance);
     g_app.widgets = std::make_unique<DesktopWidgets>(instance);
     g_app.widgets->ReloadLanguage();
@@ -815,7 +820,7 @@ void ShutdownApp(HANDLE mutex, std::thread& startupThread)
     g_app.iconPackLoader.reset();
     g_app.lifecycle.reset(), g_app.server.reset(), g_app.updates.reset(), g_app.listener.reset();
     g_app.wechat.reset(), g_app.feishu.reset(), g_app.usb.reset();
-    g_app.notes.reset(), g_app.widgets.reset(), g_app.calendar.reset(), g_app.control.reset();
+    g_app.notes.reset(), g_app.widgets.reset(), g_app.calendar.reset(), g_app.quotaCard.reset(), g_app.monitorCard.reset(), g_app.control.reset();
     g_app.desktopIcons.reset();
     g_app.trayPanel.reset(), g_app.tray.reset(), g_app.start.reset();
     StopAppMenuJumpWorker();
